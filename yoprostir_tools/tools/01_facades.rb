@@ -19,12 +19,13 @@ module YoProstirTools
           thickness: 18.0,
           num_facades: 3,
           gap_between: 3.0,
-          gap_left: 2.0,
-          gap_right: 2.0,
-          gap_top: 2.0,
-          gap_bottom: 2.0,
+          gap_left: 0.0,
+          gap_right: 0.0,
+          gap_top: 0.0,
+          gap_bottom: 0.0,
           fixed_sizes: [nil, nil, nil],
-          custom_names: Array.new(3, "")
+          custom_names: Array.new(3, ""),
+          sub_splits: Array.new(3, nil)
         }
       end
 
@@ -200,6 +201,31 @@ module YoProstirTools
 
         arr_names = Array(@params[:custom_names])
         @params[:custom_names] = Array.new(n) { |i| arr_names[i].to_s }
+
+        arr_subs = Array(@params[:sub_splits])
+        @params[:sub_splits] = Array.new(n) { |i| normalize_sub_split(arr_subs[i]) }
+      end
+
+      def normalize_sub_split(raw)
+        return nil unless raw.is_a?(Hash) && raw["enabled"]
+
+        count = [Helpers.parse_int(raw["count"]), 2].max
+        gap   = [Helpers.parse_float(raw["gap"]), 0.0].max
+        r_fix = Array(raw["fixed_sizes"])
+        r_nam = Array(raw["custom_names"])
+
+        {
+          "enabled" => true,
+          "count" => count,
+          "gap" => gap,
+          "fixed_sizes" => Array.new(count) do |j|
+            v = r_fix[j]
+            next nil if v.nil? || v.to_s.strip.empty?
+            f = Helpers.parse_float(v)
+            f > 0.0 ? f : nil
+          end,
+          "custom_names" => Array.new(count) { |j| r_nam[j].to_s }
+        }
       end
 
       def calculate_segment_sizes(total_available_mm, num_facades, gap_between_mm, fixed_sizes)
@@ -236,6 +262,37 @@ module YoProstirTools
             each_free
           end
         end
+      end
+
+      def expand_sub_splits(parent_idx, base_name, u0_mm, u_len_mm, v0_mm, v_len_mm)
+        sub = (@params[:sub_splits] || [])[parent_idx]
+        unless sub && sub["enabled"]
+          return [{
+            name: base_name,
+            u0: u0_mm, u_len: u_len_mm,
+            v0: v0_mm, v_len: v_len_mm
+          }]
+        end
+
+        count = [sub["count"].to_i, 2].max
+        gap   = sub["gap"].to_f
+        v_sizes = calculate_segment_sizes(v_len_mm, count, gap, sub["fixed_sizes"] || [])
+        return nil unless v_sizes
+
+        sub_names = sub["custom_names"] || []
+        cur_v = v0_mm
+        res = []
+        count.times do |j|
+          seg_v = v_sizes[j]
+          default_sub_name = "#{base_name}.#{j + 1}"
+          res << {
+            name: Helpers.resolve_item_name(sub_names[j], default_sub_name),
+            u0: u0_mm, u_len: u_len_mm,
+            v0: cur_v, v_len: seg_v
+          }
+          cur_v += seg_v + gap
+        end
+        res
       end
 
       def compute_facade_boxes
@@ -278,18 +335,23 @@ module YoProstirTools
             cur_x = gap_left
             n.times do |i|
               fw = widths[i]
-              x0 = start_x + cur_x.mm
-              x1 = x0 + fw.mm
-              y0 = start_y
-              y1 = y0 + t.mm
-              z0 = start_z + gap_bottom.mm
-              z1 = z0 + avail_h.mm
-              boxes << {
-                name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}"),
-                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-                origin: [cur_x.mm, 0.0, gap_bottom.mm],
-                size_x: fw.mm, size_y: t.mm, size_z: avail_h.mm
-              }
+              base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}")
+              segs = expand_sub_splits(i, base_name, cur_x, fw, gap_bottom, avail_h)
+              return nil unless segs
+              segs.each do |s|
+                x0 = start_x + s[:u0].mm
+                x1 = x0 + s[:u_len].mm
+                y0 = start_y
+                y1 = y0 + t.mm
+                z0 = start_z + s[:v0].mm
+                z1 = z0 + s[:v_len].mm
+                boxes << {
+                  name: s[:name],
+                  x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                  origin: [s[:u0].mm, 0.0, s[:v0].mm],
+                  size_x: s[:u_len].mm, size_y: t.mm, size_z: s[:v_len].mm
+                }
+              end
               cur_x += fw + gap_between
             end
           else
@@ -298,18 +360,23 @@ module YoProstirTools
             cur_z = gap_bottom
             n.times do |i|
               fh = heights[i]
-              x0 = start_x + gap_left.mm
-              x1 = x0 + avail_w.mm
-              y0 = start_y
-              y1 = y0 + t.mm
-              z0 = start_z + cur_z.mm
-              z1 = z0 + fh.mm
-              boxes << {
-                name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1} (шухляда)"),
-                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-                origin: [gap_left.mm, 0.0, cur_z.mm],
-                size_x: avail_w.mm, size_y: t.mm, size_z: fh.mm
-              }
+              base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1} (шухляда)")
+              segs = expand_sub_splits(i, base_name, cur_z, fh, gap_left, avail_w)
+              return nil unless segs
+              segs.each do |s|
+                x0 = start_x + s[:v0].mm
+                x1 = x0 + s[:v_len].mm
+                y0 = start_y
+                y1 = y0 + t.mm
+                z0 = start_z + s[:u0].mm
+                z1 = z0 + s[:u_len].mm
+                boxes << {
+                  name: s[:name],
+                  x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                  origin: [s[:v0].mm, 0.0, s[:u0].mm],
+                  size_x: s[:v_len].mm, size_y: t.mm, size_z: s[:u_len].mm
+                }
+              end
               cur_z += fh + gap_between
             end
           end
@@ -325,18 +392,23 @@ module YoProstirTools
             cur_y = gap_left
             n.times do |i|
               fw = widths[i]
-              x0 = start_x
-              x1 = x0 + t.mm
-              y0 = start_y + cur_y.mm
-              y1 = y0 + fw.mm
-              z0 = start_z + gap_bottom.mm
-              z1 = z0 + avail_h.mm
-              boxes << {
-                name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}"),
-                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-                origin: [0.0, cur_y.mm, gap_bottom.mm],
-                size_x: t.mm, size_y: fw.mm, size_z: avail_h.mm
-              }
+              base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}")
+              segs = expand_sub_splits(i, base_name, cur_y, fw, gap_bottom, avail_h)
+              return nil unless segs
+              segs.each do |s|
+                x0 = start_x
+                x1 = x0 + t.mm
+                y0 = start_y + s[:u0].mm
+                y1 = y0 + s[:u_len].mm
+                z0 = start_z + s[:v0].mm
+                z1 = z0 + s[:v_len].mm
+                boxes << {
+                  name: s[:name],
+                  x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                  origin: [0.0, s[:u0].mm, s[:v0].mm],
+                  size_x: t.mm, size_y: s[:u_len].mm, size_z: s[:v_len].mm
+                }
+              end
               cur_y += fw + gap_between
             end
           else
@@ -345,18 +417,23 @@ module YoProstirTools
             cur_z = gap_bottom
             n.times do |i|
               fh = heights[i]
-              x0 = start_x
-              x1 = x0 + t.mm
-              y0 = start_y + gap_left.mm
-              y1 = y0 + avail_w.mm
-              z0 = start_z + cur_z.mm
-              z1 = z0 + fh.mm
-              boxes << {
-                name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1} (шухляда)"),
-                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-                origin: [0.0, gap_left.mm, cur_z.mm],
-                size_x: t.mm, size_y: avail_w.mm, size_z: fh.mm
-              }
+              base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1} (шухляда)")
+              segs = expand_sub_splits(i, base_name, cur_z, fh, gap_left, avail_w)
+              return nil unless segs
+              segs.each do |s|
+                x0 = start_x
+                x1 = x0 + t.mm
+                y0 = start_y + s[:v0].mm
+                y1 = y0 + s[:v_len].mm
+                z0 = start_z + s[:u0].mm
+                z1 = z0 + s[:u_len].mm
+                boxes << {
+                  name: s[:name],
+                  x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                  origin: [0.0, s[:v0].mm, s[:u0].mm],
+                  size_x: t.mm, size_y: s[:v_len].mm, size_z: s[:u_len].mm
+                }
+              end
               cur_z += fh + gap_between
             end
           end
@@ -371,18 +448,23 @@ module YoProstirTools
           cur_x = gap_left
           n.times do |i|
             fw = widths[i]
-            x0 = start_x + cur_x.mm
-            x1 = x0 + fw.mm
-            y0 = start_y + gap_bottom.mm
-            y1 = y0 + avail_d.mm
-            z0 = start_z
-            z1 = z0 + t.mm
-            boxes << {
-              name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}"),
-              x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-              origin: [cur_x.mm, gap_bottom.mm, 0.0],
-              size_x: fw.mm, size_y: avail_d.mm, size_z: t.mm
-            }
+            base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}")
+            segs = expand_sub_splits(i, base_name, cur_x, fw, gap_bottom, avail_d)
+            return nil unless segs
+            segs.each do |s|
+              x0 = start_x + s[:u0].mm
+              x1 = x0 + s[:u_len].mm
+              y0 = start_y + s[:v0].mm
+              y1 = y0 + s[:v_len].mm
+              z0 = start_z
+              z1 = z0 + t.mm
+              boxes << {
+                name: s[:name],
+                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                origin: [s[:u0].mm, s[:v0].mm, 0.0],
+                size_x: s[:u_len].mm, size_y: s[:v_len].mm, size_z: t.mm
+              }
+            end
             cur_x += fw + gap_between
           end
 
@@ -396,18 +478,23 @@ module YoProstirTools
           cur_y = gap_bottom
           n.times do |i|
             fd = depths[i]
-            x0 = start_x + gap_left.mm
-            x1 = x0 + avail_w.mm
-            y0 = start_y + cur_y.mm
-            y1 = y0 + fd.mm
-            z0 = start_z
-            z1 = z0 + t.mm
-            boxes << {
-              name: Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}"),
-              x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
-              origin: [gap_left.mm, cur_y.mm, 0.0],
-              size_x: avail_w.mm, size_y: fd.mm, size_z: t.mm
-            }
+            base_name = Helpers.resolve_item_name(custom_names[i], "Фасад #{i + 1}")
+            segs = expand_sub_splits(i, base_name, cur_y, fd, gap_left, avail_w)
+            return nil unless segs
+            segs.each do |s|
+              x0 = start_x + s[:v0].mm
+              x1 = x0 + s[:v_len].mm
+              y0 = start_y + s[:u0].mm
+              y1 = y0 + s[:u_len].mm
+              z0 = start_z
+              z1 = z0 + t.mm
+              boxes << {
+                name: s[:name],
+                x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1,
+                origin: [s[:v0].mm, s[:u0].mm, 0.0],
+                size_x: s[:v_len].mm, size_y: s[:u_len].mm, size_z: t.mm
+              }
+            end
             cur_y += fd + gap_between
           end
         end
@@ -441,8 +528,8 @@ module YoProstirTools
           preferences_key: "YoProstirFacadesDialog",
           scrollable: true,
           resizable: true,
-          width: 440,
-          height: 680,
+          width: 490,
+          height: 740,
           style: UI::HtmlDialog::STYLE_DIALOG
         )
 
@@ -498,6 +585,9 @@ module YoProstirTools
 
         raw_names = Array(data["custom_names"])
         @params[:custom_names] = Array.new(n) { |i| raw_names[i].to_s }
+
+        raw_subs = Array(data["sub_splits"])
+        @params[:sub_splits] = Array.new(n) { |i| normalize_sub_split(raw_subs[i]) }
       end
 
       def send_init_data
@@ -516,7 +606,8 @@ module YoProstirTools
           gap_top: @params[:gap_top],
           gap_bottom: @params[:gap_bottom],
           fixed_sizes: @params[:fixed_sizes],
-          custom_names: @params[:custom_names]
+          custom_names: @params[:custom_names],
+          sub_splits: @params[:sub_splits]
         }
         @dialog.execute_script("initFacadesDialog(#{payload.to_json});")
       end
@@ -571,12 +662,79 @@ module YoProstirTools
             <meta charset="UTF-8">
             <style>
               #{Helpers.common_dialog_css}
-              .row-facade {
-                display: grid;
-                grid-template-columns: 78px 1fr 1.2fr;
+              .preset-bar {
+                display: flex;
                 align-items: center;
                 gap: 6px;
+                margin-top: 8px;
+                flex-wrap: wrap;
+              }
+              .preset-label {
+                font-size: 11px;
+                color: #4b5563;
+                font-weight: 600;
+              }
+              .btn-preset {
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: 600;
+                border: 1px solid #d1d5db;
+                border-radius: 5px;
+                background: #f9fafb;
+                color: #1f2937;
+                cursor: pointer;
+              }
+              .btn-preset:hover {
+                background: #e5e7eb;
+              }
+              .facade-block {
+                border: 1px solid #e5e7eb;
+                border-radius: 6px;
+                padding: 6px 8px;
                 margin-bottom: 6px;
+                background: #fafafa;
+              }
+              .row-facade {
+                display: grid;
+                grid-template-columns: 74px 86px 1fr auto;
+                align-items: center;
+                gap: 6px;
+              }
+              .split-toggle {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                font-size: 11px;
+                font-weight: 600;
+                color: #1d4ed8;
+                cursor: pointer;
+                user-select: none;
+                white-space: nowrap;
+              }
+              .split-toggle input[type="checkbox"] {
+                width: auto;
+                margin: 0;
+                cursor: pointer;
+              }
+              .sub-split-box {
+                margin-top: 8px;
+                padding: 8px;
+                border-left: 3px solid #2563eb;
+                background: #eff6ff;
+                border-radius: 4px;
+              }
+              .sub-split-header {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 6px;
+                margin-bottom: 6px;
+              }
+              .row-sub-seg {
+                display: grid;
+                grid-template-columns: 68px 84px 1fr;
+                align-items: center;
+                gap: 6px;
+                margin-bottom: 4px;
               }
             </style>
           </head>
@@ -605,27 +763,34 @@ module YoProstirTools
                 </div>
                 <div>
                   <label>Зліва / спереду (мм)</label>
-                  <input type="number" id="gap_left" step="0.5" min="0" value="2">
+                  <input type="number" id="gap_left" step="0.5" min="0" value="0">
                 </div>
                 <div>
                   <label>Справа / ззаду (мм)</label>
-                  <input type="number" id="gap_right" step="0.5" min="0" value="2">
+                  <input type="number" id="gap_right" step="0.5" min="0" value="0">
                 </div>
                 <div>
                   <label>Зверху (мм)</label>
-                  <input type="number" id="gap_top" step="0.5" min="0" value="2">
+                  <input type="number" id="gap_top" step="0.5" min="0" value="0">
                 </div>
                 <div>
                   <label>Знизу (мм)</label>
-                  <input type="number" id="gap_bottom" step="0.5" min="0" value="2">
+                  <input type="number" id="gap_bottom" step="0.5" min="0" value="0">
                 </div>
+              </div>
+
+              <div class="preset-bar">
+                <span class="preset-label">Периметр (усі 4 сторони):</span>
+                <button type="button" class="btn-preset" data-perim="0">0 мм</button>
+                <button type="button" class="btn-preset" data-perim="1.5">1.5 мм</button>
+                <button type="button" class="btn-preset" data-perim="3">3 мм</button>
               </div>
             </div>
 
             <div class="card">
-              <label>Фіксовані розміри (мм, пусто = авто) та свої назви (пусто = стандарт)</label>
+              <label>Розміри (мм, пусто = авто), назви та поперечне ділення (антресолі)</label>
               <div id="itemsContainer"></div>
-              <div class="hint">Порожні розміри діляться точно порівну без округлення; порожня назва = стандартна.</div>
+              <div class="hint">Галочка «Поділити» розбиває конкретний фасад у перпендикулярному напрямку.</div>
             </div>
 
             <button class="btn-apply" id="applyBtn">Створити фасади / панелі</button>
@@ -633,6 +798,7 @@ module YoProstirTools
             <script>
               let currentFixed = [];
               let currentNames = [];
+              let currentSubs = [];
               let debounceTimer = null;
 
               function parseNum(str) {
@@ -652,6 +818,49 @@ module YoProstirTools
                 }, 50);
               }
 
+              function readSubSplitsFromDom(count) {
+                const blocks = document.querySelectorAll('.facade-block');
+                const subs = [];
+                for (let i = 0; i < count; i++) {
+                  const blk = blocks[i];
+                  if (!blk) {
+                    subs.push(currentSubs[i] || null);
+                    continue;
+                  }
+                  const cb = blk.querySelector('.split-cb');
+                  if (!cb || !cb.checked) {
+                    subs.push(null);
+                    continue;
+                  }
+                  const subCountEl = blk.querySelector('.sub-count-inp');
+                  const subGapEl = blk.querySelector('.sub-gap-inp');
+                  const sc = Math.max(2, parseInt(subCountEl ? subCountEl.value : '2', 10) || 2);
+                  const sg = Math.max(0, parseNum(subGapEl ? subGapEl.value : '3'));
+                  const gapVal = isNaN(sg) ? 3 : sg;
+
+                  const segRows = blk.querySelectorAll('.row-sub-seg');
+                  const fArr = [];
+                  const nArr = [];
+                  for (let j = 0; j < sc; j++) {
+                    const sRow = segRows[j];
+                    const fInp = sRow ? sRow.querySelector('.sub-fixed-inp') : null;
+                    const nInp = sRow ? sRow.querySelector('.sub-name-inp') : null;
+                    const fv = parseNum(fInp ? fInp.value : '');
+                    fArr.push((!isNaN(fv) && fv > 0) ? fv : null);
+                    nArr.push(nInp ? nInp.value : '');
+                  }
+
+                  subs.push({
+                    enabled: true,
+                    count: sc,
+                    gap: gapVal,
+                    fixed_sizes: fArr,
+                    custom_names: nArr
+                  });
+                }
+                return subs;
+              }
+
               function buildPayload() {
                 const count = Math.max(1, parseInt(document.getElementById('num_items').value, 10) || 1);
                 const thickness = Math.max(0.1, parseNum(document.getElementById('thickness').value) || 18);
@@ -665,6 +874,7 @@ module YoProstirTools
                   fixedSizes.push((!isNaN(val) && val > 0) ? val : null);
                 }
                 currentFixed = fixedSizes;
+                currentSubs = readSubSplitsFromDom(count);
 
                 return {
                   thickness: thickness,
@@ -675,15 +885,61 @@ module YoProstirTools
                   gap_top: Math.max(0, parseNum(document.getElementById('gap_top').value) || 0),
                   gap_bottom: Math.max(0, parseNum(document.getElementById('gap_bottom').value) || 0),
                   fixed_sizes: fixedSizes,
-                  custom_names: names
+                  custom_names: names,
+                  sub_splits: currentSubs
                 };
               }
 
-              function renderItems(count, fixedArr, namesArr) {
+              function renderSubSegments(subBox, subData) {
+                const segList = subBox.querySelector('.sub-segments-list');
+                segList.innerHTML = '';
+                const sc = Math.max(2, parseInt(subData.count, 10) || 2);
+                const fArr = subData.fixed_sizes || [];
+                const nArr = subData.custom_names || [];
+
+                for (let j = 0; j < sc; j++) {
+                  const sRow = document.createElement('div');
+                  sRow.className = 'row-sub-seg';
+
+                  const sLbl = document.createElement('span');
+                  sLbl.className = 'row-label';
+                  sLbl.textContent = 'Частина ' + (j + 1) + ':';
+
+                  const sFix = document.createElement('input');
+                  sFix.type = 'number';
+                  sFix.step = '0.1';
+                  sFix.min = '1';
+                  sFix.placeholder = 'Авто мм';
+                  sFix.className = 'sub-fixed-inp';
+                  if (fArr[j] !== null && fArr[j] !== undefined) {
+                    sFix.value = fArr[j];
+                  }
+                  sFix.addEventListener('input', scheduleUpdate);
+
+                  const sName = document.createElement('input');
+                  sName.type = 'text';
+                  sName.placeholder = 'Назва (авто)';
+                  sName.className = 'sub-name-inp';
+                  if (nArr[j] !== null && nArr[j] !== undefined) {
+                    sName.value = nArr[j];
+                  }
+                  sName.addEventListener('input', scheduleUpdate);
+
+                  sRow.appendChild(sLbl);
+                  sRow.appendChild(sFix);
+                  sRow.appendChild(sName);
+                  segList.appendChild(sRow);
+                }
+              }
+
+              function renderItems(count, fixedArr, namesArr, subsArr) {
                 const container = document.getElementById('itemsContainer');
                 container.innerHTML = '';
 
                 for (let i = 0; i < count; i++) {
+                  const blk = document.createElement('div');
+                  blk.className = 'facade-block';
+
                   const row = document.createElement('div');
                   row.className = 'row-facade';
 
@@ -711,10 +967,89 @@ module YoProstirTools
                   }
                   nameInp.addEventListener('input', scheduleUpdate);
 
+                  const splitLabel = document.createElement('label');
+                  splitLabel.className = 'split-toggle';
+                  const splitCb = document.createElement('input');
+                  splitCb.type = 'checkbox';
+                  splitCb.className = 'split-cb';
+                  const subState = (subsArr && subsArr[i] && subsArr[i].enabled) ? subsArr[i] : null;
+                  splitCb.checked = !!subState;
+                  splitLabel.appendChild(splitCb);
+                  splitLabel.appendChild(document.createTextNode('Поділити'));
+
                   row.appendChild(lbl);
                   row.appendChild(fixedInp);
                   row.appendChild(nameInp);
-                  container.appendChild(row);
+                  row.appendChild(splitLabel);
+                  blk.appendChild(row);
+
+                  const subBox = document.createElement('div');
+                  subBox.className = 'sub-split-box' + (subState ? '' : ' hidden');
+
+                  const subHdr = document.createElement('div');
+                  subHdr.className = 'sub-split-header';
+
+                  const gapWrap = document.createElement('div');
+                  const gapLbl = document.createElement('label');
+                  gapLbl.textContent = 'Поперечний зазор (мм)';
+                  const gapInp = document.createElement('input');
+                  gapInp.type = 'number';
+                  gapInp.step = '0.5';
+                  gapInp.min = '0';
+                  gapInp.className = 'sub-gap-inp';
+                  gapInp.value = subState && subState.gap !== undefined ? subState.gap : 3;
+                  gapInp.addEventListener('input', scheduleUpdate);
+                  gapWrap.appendChild(gapLbl);
+                  gapWrap.appendChild(gapInp);
+
+                  const cntWrap = document.createElement('div');
+                  const cntLbl = document.createElement('label');
+                  cntLbl.textContent = 'Кількість частин (шт.)';
+                  const cntInp = document.createElement('input');
+                  cntInp.type = 'number';
+                  cntInp.step = '1';
+                  cntInp.min = '2';
+                  cntInp.max = '20';
+                  cntInp.className = 'sub-count-inp';
+                  cntInp.value = subState && subState.count ? subState.count : 2;
+                  cntWrap.appendChild(cntLbl);
+                  cntWrap.appendChild(cntInp);
+
+                  subHdr.appendChild(gapWrap);
+                  subHdr.appendChild(cntWrap);
+                  subBox.appendChild(subHdr);
+
+                  const segList = document.createElement('div');
+                  segList.className = 'sub-segments-list';
+                  subBox.appendChild(segList);
+
+                  renderSubSegments(subBox, subState || { count: 2, fixed_sizes: [], custom_names: [] });
+
+                  cntInp.addEventListener('input', () => {
+                    const nextSc = Math.max(2, parseInt(cntInp.value, 10) || 2);
+                    const curRows = subBox.querySelectorAll('.row-sub-seg');
+                    const prevF = [];
+                    const prevN = [];
+                    curRows.forEach((r) => {
+                      const fv = parseNum(r.querySelector('.sub-fixed-inp')?.value || '');
+                      prevF.push((!isNaN(fv) && fv > 0) ? fv : null);
+                      prevN.push(r.querySelector('.sub-name-inp')?.value || '');
+                    });
+                    renderSubSegments(subBox, { count: nextSc, fixed_sizes: prevF, custom_names: prevN });
+                    scheduleUpdate();
+                  });
+
+                  splitCb.addEventListener('change', () => {
+                    if (splitCb.checked) {
+                      subBox.classList.remove('hidden');
+                    } else {
+                      subBox.classList.add('hidden');
+                    }
+                    scheduleUpdate();
+                  });
+
+                  blk.appendChild(subBox);
+                  container.appendChild(blk);
                 }
               }
 
@@ -733,16 +1068,32 @@ module YoProstirTools
 
                 currentFixed = data.fixed_sizes || [];
                 currentNames = data.custom_names || [];
-                renderItems(data.num_facades, currentFixed, currentNames);
+                currentSubs = data.sub_splits || [];
+                renderItems(data.num_facades, currentFixed, currentNames, currentSubs);
               }
+
+              document.querySelectorAll('.btn-preset').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                  const val = btn.getAttribute('data-perim');
+                  ['gap_left', 'gap_right', 'gap_top', 'gap_bottom'].forEach((id) => {
+                    const inp = document.getElementById(id);
+                    if (inp) inp.value = val;
+                  });
+                  scheduleUpdate();
+                });
+              });
 
               ['thickness', 'num_items', 'gap_between', 'gap_left', 'gap_right', 'gap_top', 'gap_bottom'].forEach((id) => {
                 const el = document.getElementById(id);
                 if (!el) return;
                 el.addEventListener('input', () => {
                   if (id === 'num_items') {
+                    const prevCount = currentFixed.length;
+                    buildPayload();
                     const count = Math.max(1, parseInt(el.value, 10) || 1);
-                    renderItems(count, currentFixed, currentNames);
+                    if (count !== prevCount) {
+                      renderItems(count, currentFixed, currentNames, currentSubs);
+                    }
                   }
                   scheduleUpdate();
                 });

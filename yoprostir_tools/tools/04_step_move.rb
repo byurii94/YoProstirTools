@@ -22,6 +22,7 @@ module YoProstirTools
         @ip_start = Sketchup::InputPoint.new
         @ip_curr  = Sketchup::InputPoint.new
 
+        @step_mm     = 1.0
         @dragging    = false
         @copy_mode   = false
         @start_pt    = nil
@@ -31,13 +32,14 @@ module YoProstirTools
 
       def activate
         StepMove.active_tool = self
+        @step_mm = 1.0
         @dragging = false
         @copy_mode = false
         @start_pt = nil
         @snapped_vec = Geom::Vector3d.new(0, 0, 0)
         @locked_axis = nil
 
-        Sketchup.vcb_label = "Відстань (1 мм)"
+        update_vcb_label
         Sketchup.vcb_value = "0 мм"
         update_status
         Sketchup.active_model.active_view&.invalidate
@@ -45,6 +47,7 @@ module YoProstirTools
 
       def deactivate(view)
         StepMove.active_tool = nil if StepMove.active_tool == self
+        @step_mm = 1.0
         @ip_start = nil
         @ip_curr  = nil
         view.invalidate if view
@@ -116,7 +119,7 @@ module YoProstirTools
 
         if @snapped_vec != prev_vec || new_snap_pt != prev_snap_pt || new_tip != prev_tip
           view.tooltip = new_tip
-          Sketchup.vcb_value = "#{@snapped_vec.length.to_mm.round} мм"
+          Sketchup.vcb_value = "#{format_mm(@snapped_vec.length.to_mm)} мм"
           update_status
           view.invalidate
         end
@@ -138,9 +141,27 @@ module YoProstirTools
       end
 
       def onUserText(text, view)
+        cleaned = text.to_s.strip
+
+        # Введення формату "2x" / "2х" змінює крок у міліметрах
+        if cleaned =~ /\A([+-]?\d+(?:[.,]\d+)?)\s*[xXхХ]\z/
+          new_step = Helpers.parse_float(Regexp.last_match(1))
+          if new_step > 0.0
+            @step_mm = new_step
+            update_vcb_label
+            if @dragging
+              update_snapped_vec(view)
+              Sketchup.vcb_value = "#{format_mm(@snapped_vec.length.to_mm)} мм"
+            end
+            update_status
+            view.invalidate
+          end
+          return
+        end
+
         return unless @dragging && @start_pt
 
-        dist_mm = Helpers.parse_float(text).round
+        dist_mm = snap_to_step(Helpers.parse_float(cleaned))
         dir = current_direction
         return if dir.length < 1e-6
 
@@ -163,7 +184,7 @@ module YoProstirTools
         @ip_curr.draw(view) if @ip_curr&.valid?
 
         end_pt = @start_pt + @snapped_vec
-        col = axis_color(@snapped_vec)
+        col = @copy_mode ? Sketchup::Color.new(16, 185, 129) : axis_color(@snapped_vec)
 
         tr = Geom::Transformation.translation(@snapped_vec)
         view.drawing_color = col
@@ -183,12 +204,26 @@ module YoProstirTools
         end
 
         view.drawing_color = col
-        view.line_width = (@locked_axis ? 3 : 2)
+        view.line_width = (@locked_axis || @copy_mode ? 3 : 2)
         view.draw(GL_LINES, [@start_pt, end_pt])
         view.draw_points([@start_pt, end_pt], 8, 2, Sketchup::Color.new(30, 30, 30))
       end
 
       private
+
+      def snap_to_step(val_mm)
+        step = @step_mm > 0.0 ? @step_mm : 1.0
+        (val_mm / step).round * step
+      end
+
+      def format_mm(val)
+        r = val.round(2)
+        (r % 1).zero? ? r.to_i.to_s : r.to_s
+      end
+
+      def update_vcb_label
+        Sketchup.vcb_label = "Відстань (крок #{format_mm(@step_mm)} мм)"
+      end
 
       def collect_bounds_boxes(entities)
         entities.filter_map do |ent|
@@ -211,7 +246,7 @@ module YoProstirTools
       def toggle_axis_lock(axis, view)
         @locked_axis = (@locked_axis == axis) ? nil : axis
         update_snapped_vec(view) if @dragging
-        Sketchup.vcb_value = "#{@snapped_vec.length.to_mm.round} мм" if @dragging
+        Sketchup.vcb_value = "#{format_mm(@snapped_vec.length.to_mm)} мм" if @dragging
         update_status
         view.invalidate
       end
@@ -267,7 +302,7 @@ module YoProstirTools
 
         if @locked_axis
           ax = axis_vector(@locked_axis)
-          proj_mm = (raw_vec % ax).to_mm.round
+          proj_mm = snap_to_step((raw_vec % ax).to_mm)
           @snapped_vec = Geom::Vector3d.new(
             ax.x * proj_mm.mm,
             ax.y * proj_mm.mm,
@@ -284,16 +319,16 @@ module YoProstirTools
 
         u = raw_vec.normalize
         if u.x.abs > 0.985 && u.y.abs < 0.12 && u.z.abs < 0.12
-          @snapped_vec = Geom::Vector3d.new(raw_vec.x.to_mm.round.mm, 0, 0)
+          @snapped_vec = Geom::Vector3d.new(snap_to_step(raw_vec.x.to_mm).mm, 0, 0)
         elsif u.y.abs > 0.985 && u.x.abs < 0.12 && u.z.abs < 0.12
-          @snapped_vec = Geom::Vector3d.new(0, raw_vec.y.to_mm.round.mm, 0)
+          @snapped_vec = Geom::Vector3d.new(0, snap_to_step(raw_vec.y.to_mm).mm, 0)
         elsif u.z.abs > 0.985 && u.x.abs < 0.12 && u.y.abs < 0.12
-          @snapped_vec = Geom::Vector3d.new(0, 0, raw_vec.z.to_mm.round.mm)
+          @snapped_vec = Geom::Vector3d.new(0, 0, snap_to_step(raw_vec.z.to_mm).mm)
         else
           @snapped_vec = Geom::Vector3d.new(
-            raw_vec.x.to_mm.round.mm,
-            raw_vec.y.to_mm.round.mm,
-            raw_vec.z.to_mm.round.mm
+            snap_to_step(raw_vec.x.to_mm).mm,
+            snap_to_step(raw_vec.y.to_mm).mm,
+            snap_to_step(raw_vec.z.to_mm).mm
           )
         end
       end
@@ -301,7 +336,8 @@ module YoProstirTools
       def commit_move(vec, view)
         if vec && vec.length > 1e-9
           model = Sketchup.active_model
-          op_name = @copy_mode ? "Копіювання з кроком 1 мм" : "Переміщення з кроком 1 мм"
+          step_str = "#{format_mm(@step_mm)} мм"
+          op_name = @copy_mode ? "Копіювання з кроком #{step_str}" : "Переміщення з кроком #{step_str}"
           tr = Geom::Transformation.translation(vec)
 
           Helpers.safe_operation(model, op_name) do
@@ -332,7 +368,7 @@ module YoProstirTools
         @copy_mode = false
         @start_pt = nil
         @snapped_vec = Geom::Vector3d.new(0, 0, 0)
-        Sketchup.vcb_value = "#{vec ? vec.length.to_mm.round : 0} мм"
+        Sketchup.vcb_value = "#{vec ? format_mm(vec.length.to_mm) : 0} мм"
         update_status
         view.invalidate
       end
@@ -364,6 +400,7 @@ module YoProstirTools
       end
 
       def update_status
+        step_txt = format_mm(@step_mm)
         mode_txt = @copy_mode ? " [КОПІЯ]" : ""
         lock_txt = case @locked_axis
                    when :x then " [Вісь X]"
@@ -373,10 +410,10 @@ module YoProstirTools
                    end
 
         if !@dragging
-          Sketchup.set_status_text("📏 Переміщення 1 мм#{mode_txt}#{lock_txt}: клікніть базову точку#{snap_info_text} | Ctrl = копія | ESC = вихід")
+          Sketchup.set_status_text("📏 Переміщення #{step_txt} мм#{mode_txt}#{lock_txt}: клікніть базову точку#{snap_info_text} | 2x = крок | Ctrl = копія | ESC = вихід")
         else
-          d = @snapped_vec.length.to_mm.round
-          Sketchup.set_status_text("📏 Переміщення 1 мм#{mode_txt}#{lock_txt}: зсув #{d} мм#{snap_info_text} | Стрілки = вісь | Клік або число+Enter = фіксація | ESC = скасувати")
+          d = format_mm(@snapped_vec.length.to_mm)
+          Sketchup.set_status_text("📏 Переміщення #{step_txt} мм#{mode_txt}#{lock_txt}: зсув #{d} мм#{snap_info_text} | Стрілки = вісь | 2x = крок | ESC = скасувати")
         end
       end
     end
@@ -404,8 +441,8 @@ module YoProstirTools
 
   register_tool(
     id: :step_move,
-    title: "Переміщення із кроком 1 мм",
-    tooltip: "Переміщення або копіювання об'єктів з кроком 1 мм",
+    title: "Переміщення із заданим кроком",
+    tooltip: "Переміщення або копіювання об'єктів з кроком (за стандартом 1 мм, зміна через 2x)",
     icon: "step_move.png",
     order: 4
   ) { StepMove.run }

@@ -38,9 +38,8 @@ module YoProstirTools
         @hover_edge = nil
         @selected_edge = nil
         @generated = false
-        names = @donors.map { |d| d[:entity].name.to_s.empty? ? "Група" : d[:entity].name }.join(" + ")
         Sketchup.set_status_text(
-          "🔩 РОЗКЛАДКА 3D-ФУРНІТУРИ (#{names}) | Наведіть на ребро деталі та клікніть | ESC = Вихід"
+          "🔩 РОЗКЛАДКА 3D-ФУРНІТУРИ (#{donor_count_label(@donors.length)}) | Наведіть на ребро деталі та клікніть | ESC = Вихід"
         )
         Sketchup.active_model.active_view&.invalidate
       end
@@ -156,8 +155,24 @@ module YoProstirTools
         cam_dir = cam_vec.length > 1e-6 ? cam_vec.normalize : perp
         lift = Geom::Vector3d.new(cam_dir.x * 0.5.mm, cam_dir.y * 0.5.mm, cam_dir.z * 0.5.mm)
 
+        donor_perp_vecs = @donors.filter_map do |d|
+          ent = d[:entity]
+          next unless ent && ent.valid?
+          orig_center = Geom::Point3d.new(ent.bounds.center)
+          d_vec = orig_center - @edge_start
+          along_len = d_vec % @edge_dir
+          Geom::Vector3d.new(
+            d_vec.x - (@edge_dir.x * along_len),
+            d_vec.y - (@edge_dir.y * along_len),
+            d_vec.z - (@edge_dir.z * along_len)
+          )
+        end
+
+        donor_pts = []
+
         @positions_mm.each do |pos_mm|
-          pt = @edge_start.offset(@edge_dir, pos_mm.mm) + lift
+          base_pt = @edge_start.offset(@edge_dir, pos_mm.mm)
+          pt = base_pt + lift
 
           view.line_width = 2
           view.drawing_color = Sketchup::Color.new(245, 158, 11)
@@ -172,10 +187,28 @@ module YoProstirTools
           end
 
           view.draw_points([pt], 10, 2, Sketchup::Color.new(220, 38, 38))
+
+          donor_perp_vecs.each do |pv|
+            donor_pts << (base_pt + pv + lift)
+          end
+        end
+
+        unless donor_pts.empty?
+          view.draw_points(donor_pts, 8, 2, Sketchup::Color.new(16, 185, 129))
         end
       end
 
       private
+
+      def donor_count_label(cnt)
+        if cnt == 1
+          "1 група фурнітури"
+        elsif cnt >= 2 && cnt <= 4
+          "#{cnt} групи фурнітури"
+        else
+          "#{cnt} груп фурнітури"
+        end
+      end
 
       def pick_edge_at(view, x, y)
         ip = view.inputpoint(x, y)
@@ -319,10 +352,9 @@ module YoProstirTools
 
       def send_init_data
         return unless @dialog
-        donor_text = @donors.length == 2 ? "2 групи фурнітури" : "1 група фурнітури"
         payload = {
           axis_length: @edge_length_mm.round(1),
-          donor_label: donor_text,
+          donor_label: donor_count_label(@donors.length),
           num_items: @params[:num_items],
           gaps: @gaps_mm
         }
@@ -433,7 +465,7 @@ module YoProstirTools
               <label>Проміжки вздовж ребра (мм — порожнє = авто, залишок після округлення до 0.1 в останній)</label>
               <div id="gapsContainer"></div>
               <div class="error-text hidden" id="gapError"></div>
-              <div class="hint">Червоні точки та жовтий пунктир у 3D показують позиції центрів фурнітури.</div>
+              <div class="hint">Кожен обраний донор розкладається вздовж своєї осі за заданими проміжками.</div>
             </div>
 
             <button class="btn-apply" id="applyBtn">Створити фурнітуру</button>
@@ -588,7 +620,7 @@ module YoProstirTools
               function initFurnitureDialog(data) {
                 edgeLenMm = parseFloat(data.axis_length) || 0;
                 document.getElementById('lenBadge').textContent = 'Довжина ребра: ' + edgeLenMm + ' мм';
-                document.getElementById('donorMeta').textContent = 'Донор: ' + (data.donor_label || '1 група фурнітури');
+                document.getElementById('donorMeta').textContent = 'Донори: ' + (data.donor_label || '1 група фурнітури');
 
                 const count = Math.max(1, parseInt(data.num_items, 10) || 2);
                 document.getElementById('num_items').value = count;
@@ -642,9 +674,9 @@ module YoProstirTools
       model = Sketchup.active_model
       return unless model
 
-      donors = model.selection.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }.first(2)
+      donors = model.selection.select { |e| e.is_a?(Sketchup::Group) || e.is_a?(Sketchup::ComponentInstance) }
       if donors.empty?
-        UI.messagebox("Спочатку оберіть 1 або 2 групи фурнітури, а потім запустіть інструмент.")
+        UI.messagebox("Спочатку оберіть одну або кілька груп фурнітури, а потім запустіть інструмент.")
         return
       end
 
@@ -655,7 +687,7 @@ module YoProstirTools
   register_tool(
     id: :furn_distrib_3d,
     title: "Розподілення 3D-фурнітури",
-    tooltip: "Обрати 1–2 групи фурнітури та розкласти вздовж ребра з проміжками",
+    tooltip: "Обрати одну або кілька груп фурнітури та розкласти вздовж ребра з проміжками",
     icon: "3d_furn_distrib.png",
     order: 3
   ) { FurnDistrib3D.run }
