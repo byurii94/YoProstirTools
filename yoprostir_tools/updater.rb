@@ -2,6 +2,7 @@
 
 require 'json'
 require 'net/http'
+require 'openssl'
 require 'uri'
 require 'fileutils'
 require 'sketchup'
@@ -12,10 +13,12 @@ module YoProstirTools
     MANIFEST_URL  = "#{REPO_RAW_BASE}/version.json"
 
     def self.check_for_updates(silent: true)
+      Sketchup.set_status_text('Перевірка оновлень YoProstir Tools...') unless silent
+
       Thread.new do
         begin
-          raw_json = fetch_url(MANIFEST_URL)
-          next if raw_json.nil? || raw_json.empty?
+          raw_json = fetch_url("#{MANIFEST_URL}?t=#{Time.now.to_i}")
+          raise 'Порожня відповідь від сервера GitHub' if raw_json.nil? || raw_json.empty?
 
           manifest = JSON.parse(raw_json)
           remote_ver = manifest['version'].to_s.strip
@@ -53,13 +56,14 @@ module YoProstirTools
     end
 
     def self.install_manifest(manifest, remote_ver)
-      plugin_root = File.expand_path('..', __dir__)
+      plugin_root  = File.expand_path('..', __dir__)
       text_files   = Array(manifest['files'])
       binary_files = Array(manifest['binary_files'])
+      stamp        = Time.now.to_i
 
       begin
         text_files.each do |rel_path|
-          content = fetch_url("#{REPO_RAW_BASE}/#{rel_path}")
+          content = fetch_url("#{REPO_RAW_BASE}/#{rel_path}?t=#{stamp}")
           raise "Не вдалося завантажити #{rel_path}" if content.nil?
 
           dest = File.join(plugin_root, rel_path)
@@ -68,7 +72,7 @@ module YoProstirTools
         end
 
         binary_files.each do |rel_path|
-          data = fetch_url("#{REPO_RAW_BASE}/#{rel_path}", binary: true)
+          data = fetch_url("#{REPO_RAW_BASE}/#{rel_path}?t=#{stamp}", binary: true)
           next if data.nil?
 
           dest = File.join(plugin_root, rel_path)
@@ -99,12 +103,16 @@ module YoProstirTools
 
       uri = URI.parse(url_str)
       http = Net::HTTP.new(uri.host, uri.port)
-      http.use_ssl = (uri.scheme == 'https')
-      http.open_timeout = 8
+      if uri.scheme == 'https'
+        http.use_ssl = true
+        http.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      end
+      http.open_timeout = 10
       http.read_timeout = 15
 
       req = Net::HTTP::Get.new(uri.request_uri)
       req['Cache-Control'] = 'no-cache'
+      req['User-Agent'] = 'SketchUp-YoProstirTools'
       res = http.request(req)
 
       case res
@@ -113,7 +121,7 @@ module YoProstirTools
       when Net::HTTPRedirection
         fetch_url(res['location'], binary: binary, limit: limit - 1)
       else
-        nil
+        raise "HTTP #{res.code}: #{res.message}"
       end
     end
   end
