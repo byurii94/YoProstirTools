@@ -1,6 +1,6 @@
 {
-  "version": "1.1.2",
-  "notes": "Дрібні покращення: синій контур переміщення і зелений для копії, індивідуальні пресети зазорів (0 / 1.5 / 3 мм) для кожної сторони у фасадах, режим рентгену під час роботи переміщення та розкладки фурнітури.",
+  "version": "1.2.0",
+  "notes": "Додано новий інструмент «Конструктор тумб та шаф»: параметричний розрахунок корпусу, цоколя, антресолі, внутрішніх стійок, полиць по секціях та фасадів.",
   "files": [
     "yoprostir_tools.rb",
     "yoprostir_tools/main.rb",
@@ -10,7 +10,8 @@
     "yoprostir_tools/tools/02_shelves.rb",
     "yoprostir_tools/tools/03_3d_furn_distrib.rb",
     "yoprostir_tools/tools/04_step_move.rb",
-    "yoprostir_tools/tools/05_quick_isolate.rb"
+    "yoprostir_tools/tools/05_quick_isolate.rb",
+    "yoprostir_tools/tools/06_cabinet_builder.rb"
   ],
   "binary_files": [
     "yoprostir_tools/icons/facades.png",
@@ -18,6 +19,7 @@
     "yoprostir_tools/icons/3d_furn_distrib.png",
     "yoprostir_tools/icons/step_move.png",
     "yoprostir_tools/icons/isolate_hide.png",
-    "yoprostir_tools/icons/isolate_show.png"
+    "yoprostir_tools/icons/isolate_show.png",
+    "yoprostir_tools/icons/YPCabinet.png"
   ]
 }
