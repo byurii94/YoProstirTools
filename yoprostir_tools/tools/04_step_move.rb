@@ -22,12 +22,13 @@ module YoProstirTools
         @ip_start = Sketchup::InputPoint.new
         @ip_curr  = Sketchup::InputPoint.new
 
-        @step_mm     = 1.0
-        @dragging    = false
-        @copy_mode   = false
-        @start_pt    = nil
-        @snapped_vec = Geom::Vector3d.new(0, 0, 0)
-        @locked_axis = nil
+        @step_mm           = 1.0
+        @dragging          = false
+        @copy_mode         = false
+        @start_pt          = nil
+        @snapped_vec       = Geom::Vector3d.new(0, 0, 0)
+        @locked_axis       = nil
+        @prev_transparency = nil
       end
 
       def activate
@@ -38,6 +39,10 @@ module YoProstirTools
         @start_pt = nil
         @snapped_vec = Geom::Vector3d.new(0, 0, 0)
         @locked_axis = nil
+
+        opts = Sketchup.active_model.rendering_options
+        @prev_transparency = opts["ModelTransparency"]
+        opts["ModelTransparency"] = true
 
         update_vcb_label
         Sketchup.vcb_value = "0 мм"
@@ -50,6 +55,12 @@ module YoProstirTools
         @step_mm = 1.0
         @ip_start = nil
         @ip_curr  = nil
+
+        unless @prev_transparency.nil?
+          Sketchup.active_model.rendering_options["ModelTransparency"] = @prev_transparency
+          @prev_transparency = nil
+        end
+
         view.invalidate if view
       end
 
@@ -143,7 +154,6 @@ module YoProstirTools
       def onUserText(text, view)
         cleaned = text.to_s.strip
 
-        # Введення формату "2x" / "2х" змінює крок у міліметрах
         if cleaned =~ /\A([+-]?\d+(?:[.,]\d+)?)\s*[xXхХ]\z/
           new_step = Helpers.parse_float(Regexp.last_match(1))
           if new_step > 0.0
@@ -184,11 +194,11 @@ module YoProstirTools
         @ip_curr.draw(view) if @ip_curr&.valid?
 
         end_pt = @start_pt + @snapped_vec
-        col = @copy_mode ? Sketchup::Color.new(16, 185, 129) : axis_color(@snapped_vec)
+        col = @copy_mode ? Sketchup::Color.new(16, 185, 129) : Sketchup::Color.new(37, 99, 235)
 
         tr = Geom::Transformation.translation(@snapped_vec)
         view.drawing_color = col
-        view.line_width = (@copy_mode ? 2 : 1)
+        view.line_width = 2
         @bounds_boxes.each do |corners|
           moved = corners.map { |pt| pt.transform(tr) }
           draw_box_edges(view, moved)
@@ -204,7 +214,7 @@ module YoProstirTools
         end
 
         view.drawing_color = col
-        view.line_width = (@locked_axis || @copy_mode ? 3 : 2)
+        view.line_width = (@locked_axis ? 3 : 2)
         view.draw(GL_LINES, [@start_pt, end_pt])
         view.draw_points([@start_pt, end_pt], 8, 2, Sketchup::Color.new(30, 30, 30))
       end
@@ -258,25 +268,6 @@ module YoProstirTools
         when :z then Geom::Vector3d.new(0, 0, 1)
         else nil
         end
-      end
-
-      def axis_color(vec)
-        ax = @locked_axis || detect_major_axis(vec)
-        case ax
-        when :x then Sketchup::Color.new(220, 38, 38)
-        when :y then Sketchup::Color.new(22, 163, 74)
-        when :z then Sketchup::Color.new(37, 99, 235)
-        else Sketchup::Color.new(107, 114, 128)
-        end
-      end
-
-      def detect_major_axis(vec)
-        return nil if vec.length < 1e-6
-        u = vec.normalize
-        return :x if u.x.abs > 0.999
-        return :y if u.y.abs > 0.999
-        return :z if u.z.abs > 0.999
-        nil
       end
 
       def current_direction

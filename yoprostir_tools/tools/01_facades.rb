@@ -529,7 +529,7 @@ module YoProstirTools
           scrollable: true,
           resizable: true,
           width: 490,
-          height: 740,
+          height: 750,
           style: UI::HtmlDialog::STYLE_DIALOG
         )
 
@@ -662,24 +662,22 @@ module YoProstirTools
             <meta charset="UTF-8">
             <style>
               #{Helpers.common_dialog_css}
-              .preset-bar {
-                display: flex;
+              .side-input-row {
+                display: grid;
+                grid-template-columns: 1fr auto;
                 align-items: center;
-                gap: 6px;
-                margin-top: 8px;
-                flex-wrap: wrap;
+                gap: 4px;
               }
-              .preset-label {
-                font-size: 11px;
-                color: #4b5563;
-                font-weight: 600;
+              .side-presets {
+                display: inline-flex;
+                gap: 3px;
               }
               .btn-preset {
-                padding: 4px 10px;
+                padding: 4px 6px;
                 font-size: 11px;
                 font-weight: 600;
                 border: 1px solid #d1d5db;
-                border-radius: 5px;
+                border-radius: 4px;
                 background: #f9fafb;
                 color: #1f2937;
                 cursor: pointer;
@@ -763,27 +761,48 @@ module YoProstirTools
                 </div>
                 <div>
                   <label>Зліва / спереду (мм)</label>
-                  <input type="number" id="gap_left" step="0.5" min="0" value="0">
+                  <div class="side-input-row">
+                    <input type="number" id="gap_left" step="0.5" min="0" value="0">
+                    <div class="side-presets">
+                      <button type="button" class="btn-preset" data-target="gap_left" data-val="0">0</button>
+                      <button type="button" class="btn-preset" data-target="gap_left" data-val="1.5">1.5</button>
+                      <button type="button" class="btn-preset" data-target="gap_left" data-val="3">3</button>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <label>Справа / ззаду (мм)</label>
-                  <input type="number" id="gap_right" step="0.5" min="0" value="0">
+                  <div class="side-input-row">
+                    <input type="number" id="gap_right" step="0.5" min="0" value="0">
+                    <div class="side-presets">
+                      <button type="button" class="btn-preset" data-target="gap_right" data-val="0">0</button>
+                      <button type="button" class="btn-preset" data-target="gap_right" data-val="1.5">1.5</button>
+                      <button type="button" class="btn-preset" data-target="gap_right" data-val="3">3</button>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <label>Зверху (мм)</label>
-                  <input type="number" id="gap_top" step="0.5" min="0" value="0">
+                  <div class="side-input-row">
+                    <input type="number" id="gap_top" step="0.5" min="0" value="0">
+                    <div class="side-presets">
+                      <button type="button" class="btn-preset" data-target="gap_top" data-val="0">0</button>
+                      <button type="button" class="btn-preset" data-target="gap_top" data-val="1.5">1.5</button>
+                      <button type="button" class="btn-preset" data-target="gap_top" data-val="3">3</button>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <label>Знизу (мм)</label>
-                  <input type="number" id="gap_bottom" step="0.5" min="0" value="0">
+                  <div class="side-input-row">
+                    <input type="number" id="gap_bottom" step="0.5" min="0" value="0">
+                    <div class="side-presets">
+                      <button type="button" class="btn-preset" data-target="gap_bottom" data-val="0">0</button>
+                      <button type="button" class="btn-preset" data-target="gap_bottom" data-val="1.5">1.5</button>
+                      <button type="button" class="btn-preset" data-target="gap_bottom" data-val="3">3</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-
-              <div class="preset-bar">
-                <span class="preset-label">Периметр (усі 4 сторони):</span>
-                <button type="button" class="btn-preset" data-perim="0">0 мм</button>
-                <button type="button" class="btn-preset" data-perim="1.5">1.5 мм</button>
-                <button type="button" class="btn-preset" data-perim="3">3 мм</button>
               </div>
             </div>
 
@@ -1074,11 +1093,10 @@ module YoProstirTools
 
               document.querySelectorAll('.btn-preset').forEach((btn) => {
                 btn.addEventListener('click', () => {
-                  const val = btn.getAttribute('data-perim');
-                  ['gap_left', 'gap_right', 'gap_top', 'gap_bottom'].forEach((id) => {
-                    const inp = document.getElementById(id);
-                    if (inp) inp.value = val;
-                  });
+                  const targetId = btn.getAttribute('data-target');
+                  const val = btn.getAttribute('data-val');
+                  const inp = document.getElementById(targetId);
+                  if (inp) inp.value = val;
                   scheduleUpdate();
                 });
               });

@@ -25,6 +25,7 @@ module YoProstirTools
 
         @dialog = nil
         @generated = false
+        @prev_transparency = nil
         @raw_gaps = Array.new(3, "")
         @gaps_mm = []
         @positions_mm = []
@@ -38,6 +39,11 @@ module YoProstirTools
         @hover_edge = nil
         @selected_edge = nil
         @generated = false
+
+        opts = Sketchup.active_model.rendering_options
+        @prev_transparency = opts["ModelTransparency"]
+        opts["ModelTransparency"] = true
+
         Sketchup.set_status_text(
           "🔩 РОЗКЛАДКА 3D-ФУРНІТУРИ (#{donor_count_label(@donors.length)}) | Наведіть на ребро деталі та клікніть | ESC = Вихід"
         )
@@ -46,6 +52,10 @@ module YoProstirTools
 
       def deactivate(view)
         close_dialog
+        unless @prev_transparency.nil?
+          Sketchup.active_model.rendering_options["ModelTransparency"] = @prev_transparency
+          @prev_transparency = nil
+        end
         view.invalidate if view
       end
 
