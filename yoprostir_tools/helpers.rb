@@ -4,16 +4,68 @@ require 'sketchup'
 
 module YoProstirTools
   module Helpers
-    @active_dialog = nil
+    @active_dialogs = []
+
+    def self.register_dialog(dlg)
+      @active_dialogs << dlg if dlg && !@active_dialogs.include?(dlg)
+    end
+
+    def self.unregister_dialog(dlg)
+      @active_dialogs.delete(dlg)
+    end
+
+    def self.close_all_dialogs
+      dialogs = @active_dialogs.dup
+      @active_dialogs.clear
+      dialogs.each do |dlg|
+        begin
+          dlg.close if dlg.respond_to?(:close)
+        rescue StandardError
+          nil
+        end
+      end
+    end
+
+    def self.prepare_tool_launch
+      close_all_dialogs
+      model = Sketchup.active_model
+      model.select_tool(nil) if model
+    end
+
+    def self.safe_operation(model, title, &block)
+      return false unless model
+      model.start_operation(title, true)
+      begin
+        res = block.call
+        if res == false
+          model.abort_operation
+          return false
+        end
+        model.commit_operation
+        true
+      rescue StandardError => e
+        model.abort_operation
+        UI.messagebox("Помилка під час виконання «#{title}»:\n#{e.message}")
+        false
+      end
+    end
 
     def self.parse_float(val)
-      return val.to_f if val.is_a?(Numeric)
-      val.to_s.tr(',', '.').to_f
+      return 0.0 if val.nil?
+      str = val.to_s.strip.tr(',', '.')
+      return 0.0 if str.empty?
+      Float(str)
+    rescue ArgumentError
+      0.0
     end
 
     def self.parse_int(val)
-      return val.to_i if val.is_a?(Numeric)
-      val.to_s.tr(',', '.').to_i
+      return 0 if val.nil?
+      str = val.to_s.strip.tr(',', '.')
+      return 0 if str.empty?
+      Float(str).to_i
+    rescue ArgumentError
+      0
     end
 
     def self.resolve_item_name(custom_name, default_name)
@@ -21,79 +73,36 @@ module YoProstirTools
       cleaned.empty? ? default_name : cleaned
     end
 
-    # Реєстрація активного вікна: автоматично закриває попереднє вікно іншого інструмента
-    def self.register_dialog(dlg)
-      close_active_dialog
-      @active_dialog = dlg
-    end
-
-    def self.unregister_dialog(dlg)
-      @active_dialog = nil if @active_dialog == dlg
-    end
-
-    def self.close_active_dialog
-      if @active_dialog
-        dlg = @active_dialog
-        @active_dialog = nil
-        begin
-          dlg.close
-        rescue StandardError
-          nil
-        end
-      end
-    end
-
-    # Підготовка до запуску нового інструмента (закриває старі діалоги та скидає активний Tool)
-    def self.prepare_tool_launch
-      close_active_dialog
-      model = Sketchup.active_model
-      model&.select_tool(nil)
-    end
-
-    # Безпечна обгортка для геометрії із захистом від зависання моделі при помилці
-    def self.safe_operation(model, title, disable_ui: true)
-      return false unless model
-      model.start_operation(title, disable_ui)
-      result = yield
-      if result == false
-        model.abort_operation
-        false
-      else
-        model.commit_operation
-        true
-      end
-    rescue StandardError => e
-      model.abort_operation
-      UI.messagebox("Помилка операції «#{title}»: #{e.message}")
-      false
-    end
-
-    # Спільні базові стилі для всіх HTML-діалогів YoProstir Tools
     def self.common_dialog_css
       <<~CSS
-        body {
+        * {
+          box-sizing: border-box;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        body {
+          margin: 0;
+          padding: 12px;
+          background: #f3f4f6;
+          color: #111827;
           font-size: 13px;
-          margin: 12px;
-          color: #1f2937;
-          background: #f9fafb;
         }
         .card {
-          background: #fff;
+          background: #ffffff;
           border: 1px solid #e5e7eb;
           border-radius: 8px;
           padding: 10px 12px;
           margin-bottom: 10px;
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
         }
         .badge {
           display: inline-block;
-          background: #eff6ff;
-          color: #1d4ed8;
-          border: 1px solid #bfdbfe;
-          border-radius: 6px;
-          padding: 4px 8px;
+          background: #dbeafe;
+          color: #1e40af;
           font-weight: 600;
-          margin-bottom: 6px;
+          font-size: 11px;
+          padding: 3px 8px;
+          border-radius: 4px;
+          margin-bottom: 4px;
         }
         .meta {
           font-size: 12px;
@@ -107,52 +116,63 @@ module YoProstirTools
         label {
           display: block;
           font-size: 11px;
+          font-weight: 600;
           color: #374151;
           margin-bottom: 3px;
-          font-weight: 600;
         }
-        input[type="number"], input[type="text"], select {
+        input[type="number"],
+        input[type="text"],
+        select {
           width: 100%;
-          box-sizing: border-box;
-          padding: 6px 8px;
+          padding: 5px 7px;
           border: 1px solid #d1d5db;
-          border-radius: 6px;
-          font-size: 13px;
-          background: #fff;
+          border-radius: 5px;
+          font-size: 12px;
+          color: #111827;
+          background: #ffffff;
+        }
+        input:focus,
+        select:focus {
+          outline: none;
+          border-color: #2563eb;
+          box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
         }
         .row-label {
           font-size: 12px;
           font-weight: 600;
-          white-space: nowrap;
+          color: #374151;
         }
         .calc-val {
           font-size: 11px;
-          color: #4b5563;
+          font-weight: 600;
+          color: #1d4ed8;
+          background: #eff6ff;
+          padding: 3px 6px;
+          border-radius: 4px;
           text-align: right;
-          white-space: nowrap;
         }
         .hint {
+          margin-top: 6px;
           font-size: 11px;
           color: #6b7280;
-          margin-top: 4px;
         }
         .error-text {
+          margin-top: 6px;
           font-size: 11px;
-          color: #dc2626;
           font-weight: 600;
-          margin-top: 4px;
+          color: #dc2626;
         }
         .hidden {
-          display: none;
+          display: none !important;
         }
         .btn-apply {
           width: 100%;
-          padding: 9px 12px;
-          background: #2563eb;
-          color: #fff;
+          padding: 9px 14px;
           border: none;
-          border-radius: 8px;
-          font-size: 14px;
+          border-radius: 6px;
+          background: #2563eb;
+          color: #ffffff;
+          font-size: 13px;
           font-weight: 600;
           cursor: pointer;
         }
