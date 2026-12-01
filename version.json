@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
-  "notes": "Перший об'єднаний реліз YoProstir Tools: фасади, полиці, розподілення 3D-фурнітури та переміщення з кроком 1 мм.",
+  "version": "1.1.0",
+  "notes": "Оновлення інструментів: поперечне ділення та пресети зазорів у фасадах, втопленість і індивідуальна товщина у полицях, мульти-вибір донорів фурнітури, змінний крок (Nx) та зелений контур копіювання у переміщенні.",
   "files": [
     "yoprostir_tools.rb",
     "yoprostir_tools/main.rb",
@@ -9,12 +9,15 @@
     "yoprostir_tools/tools/01_facades.rb",
     "yoprostir_tools/tools/02_shelves.rb",
     "yoprostir_tools/tools/03_3d_furn_distrib.rb",
-    "yoprostir_tools/tools/04_step_move.rb"
+    "yoprostir_tools/tools/04_step_move.rb",
+    "yoprostir_tools/tools/05_quick_isolate.rb"
   ],
   "binary_files": [
     "yoprostir_tools/icons/facades.png",
     "yoprostir_tools/icons/shelves.png",
     "yoprostir_tools/icons/3d_furn_distrib.png",
-    "yoprostir_tools/icons/step_move.png"
+    "yoprostir_tools/icons/step_move.png",
+    "yoprostir_tools/icons/isolate_hide.png",
+    "yoprostir_tools/icons/isolate_show.png"
   ]
 }
