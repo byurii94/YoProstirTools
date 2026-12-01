@@ -1,19 +1,14 @@
 # frozen_string_literal: true
-
 require 'sketchup'
-
 module YoProstirTools
   module Helpers
     @active_dialogs = []
-
     def self.register_dialog(dlg)
       @active_dialogs << dlg if dlg && !@active_dialogs.include?(dlg)
     end
-
     def self.unregister_dialog(dlg)
       @active_dialogs.delete(dlg)
     end
-
     def self.close_all_dialogs
       dialogs = @active_dialogs.dup
       @active_dialogs.clear
@@ -25,13 +20,11 @@ module YoProstirTools
         end
       end
     end
-
     def self.prepare_tool_launch
       close_all_dialogs
       model = Sketchup.active_model
       model.select_tool(nil) if model
     end
-
     def self.safe_operation(model, title, &block)
       return false unless model
       model.start_operation(title, true)
@@ -49,7 +42,6 @@ module YoProstirTools
         false
       end
     end
-
     def self.parse_float(val)
       return 0.0 if val.nil?
       str = val.to_s.strip.tr(',', '.')
@@ -58,7 +50,6 @@ module YoProstirTools
     rescue ArgumentError
       0.0
     end
-
     def self.parse_int(val)
       return 0 if val.nil?
       str = val.to_s.strip.tr(',', '.')
@@ -67,12 +58,10 @@ module YoProstirTools
     rescue ArgumentError
       0
     end
-
     def self.resolve_item_name(custom_name, default_name)
       cleaned = custom_name.to_s.strip
       cleaned.empty? ? default_name : cleaned
     end
-
     def self.common_dialog_css
       <<~CSS
         * {
