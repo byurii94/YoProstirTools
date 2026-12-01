@@ -1943,6 +1943,6 @@ module YoProstirTools
     title: 'Конструктор тумб та шаф',
     tooltip: 'Створення параметричного корпусу тумби або шафи з антресоллю, полицями та фасадами',
     icon: 'YPCabinet.png',
-    order: 6
+    order: 10
   ) { CabinetBuilder.run }
 end
