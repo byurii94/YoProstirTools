@@ -66,7 +66,7 @@ module YoProstirTools
     def self.download_next(queue, plugin_root, stamp, manifest, remote_ver)
       if queue.empty?
         installed_path = File.join(__dir__, 'installed_version.json')
-        File.write(installed_path, JSON.pretty_generate(manifest), encoding: 'UTF-8')
+        File.binwrite(installed_path, JSON.pretty_generate(manifest).gsub("\r\n", "\n"))
         UI.messagebox("Оновлення до v#{remote_ver} успішно встановлено!\nПерезапустіть SketchUp, щоб зміни набули чинності.")
         return
       end
@@ -94,7 +94,8 @@ module YoProstirTools
           if item[:binary]
             File.binwrite(dest, response.body)
           else
-            File.write(dest, response.body.dup.force_encoding('UTF-8'), encoding: 'UTF-8')
+            clean_text = response.body.dup.force_encoding('UTF-8').gsub("\r\n", "\n")
+            File.binwrite(dest, clean_text)
           end
           download_next(queue, plugin_root, stamp, manifest, remote_ver)
         rescue StandardError => e
