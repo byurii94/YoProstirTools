@@ -32,7 +32,7 @@ module YoProstirTools
           enabled: false,
           thickness: 18.0,
           recess_enabled: true,
-          recess_mm: 10.0,
+          recess_mm: 20.0,
           sections: [
             default_section_shelf_cfg(default_num),
             default_section_shelf_cfg(default_num),
@@ -44,8 +44,9 @@ module YoProstirTools
       def default_facade_config
         {
           enabled: false,
-          mount: 'overlay',      # 'overlay' (накладні) | 'inset' (вкладні)
-          direction: 'Width',    # 'Width' (по ширині) | 'Height' (по висоті)
+          mount: 'overlay',        # 'overlay' | 'inset' | 'inset_sides'
+          overlay_horiz: 'both',   # 'both' | 'bottom' | 'top' (коли mount == 'inset_sides')
+          direction: 'Width',      # 'Width' | 'Height'
           thickness: 18.0,
           num_facades: 2,
           gap_between: 3.0,
@@ -108,7 +109,7 @@ module YoProstirTools
           entresol_h: 500.0,
           div_main: 0,
           div_entresol: 0,
-          div_recess: 2.0,
+          div_recess: 1.0,
           drawer_mod: default_drawer_module_cfg,
           shelves_main: default_shelf_zone_cfg(3),
           shelves_ent: default_shelf_zone_cfg(1),
@@ -266,13 +267,68 @@ module YoProstirTools
         ]
       end
 
+      # Правила 2, 3, 4:
+      # - Напівнакладний/накладний фасад стоїть спереду на y = -(ft + 2.5) (зазор 2.5 мм до y = 0).
+      # - Вкладний фасад (inset / inset_sides) стоїть на y = step_mm (уступ 1 мм від боковини y = 0),
+      #   а найближчий елемент корпусу за ним починається не ближче ніж з (fy0 + ft + 2.5).
+      def analyze_zone_facade_intrusion(fcfg, step_mm)
+        unless fcfg && fcfg[:enabled]
+          return {
+            enabled: false,
+            mount: 'none',
+            thickness: 0.0,
+            fy0: 0.0,
+            safe_inner_y: 0.0,
+            covers_bottom: false,
+            covers_top: false
+          }
+        end
+
+        mount = fcfg[:mount].to_s
+        ft    = fcfg[:thickness].to_f
+
+        if mount == 'inset'
+          fy0 = step_mm
+          {
+            enabled: true,
+            mount: mount,
+            thickness: ft,
+            fy0: fy0,
+            safe_inner_y: fy0 + ft + 2.5,
+            covers_bottom: false,
+            covers_top: false
+          }
+        elsif mount == 'inset_sides'
+          fy0 = step_mm
+          oh = fcfg[:overlay_horiz].to_s
+          {
+            enabled: true,
+            mount: mount,
+            thickness: ft,
+            fy0: fy0,
+            safe_inner_y: fy0 + ft + 2.5,
+            covers_bottom: %w[both bottom].include?(oh),
+            covers_top: %w[both top].include?(oh)
+          }
+        else
+          {
+            enabled: true,
+            mount: 'overlay',
+            thickness: ft,
+            fy0: -(ft + 2.5),
+            safe_inner_y: 0.0,
+            covers_bottom: false,
+            covers_top: false
+          }
+        end
+      end
+
       # -----------------------------------------------------------------------
       # 2. РОЗРАХУНОК МОДУЛЯ ВНУТРІШНІХ ШУХЛЯД (BLUM TANDEM)
       # -----------------------------------------------------------------------
       def add_frame_post_parts(out, base_label, x0, total_t, board_t, y0, depth, z0, height)
         return if total_t <= 0.1 || height <= 1.0 || depth <= 10.0
 
-        # Якщо задано 36 мм (подвійна стійка під завіси) при товщині плити 18 мм — робимо дві здвоєні деталі
         if board_t > 1.0 && (total_t - 2.0 * board_t).abs < 0.2
           out << {
             name: "#{base_label} (зовн.)",
@@ -299,7 +355,7 @@ module YoProstirTools
         end
       end
 
-      def build_drawer_module(cfg, sections_x, chamber_z0, chamber_z1, inner_back_y, board_t, step_mm = 0.0)
+      def build_drawer_module(cfg, sections_x, chamber_z0, chamber_z1, inner_back_y, board_t, step_mm = 0.0, chamber_front_y = 0.0)
         return { parts: [], top_z_by_section: {} } unless cfg[:enabled]
 
         sec_idx = [[cfg[:section_idx].to_i, 0].max, sections_x.length - 1].min
@@ -327,13 +383,12 @@ module YoProstirTools
         return { parts: [], top_z_by_section: {} } if lw <= 60.0
 
         recess = [cfg[:front_recess].to_f, 0.0].max
-        mod_y0 = recess
+        mod_y0 = chamber_front_y + recess
         mod_depth = inner_back_y - mod_y0
         return { parts: [], top_z_by_section: {} } if mod_depth <= 150.0
 
         out = []
 
-        # Верхня кришка модуля шухляд — НАКЛАДНА на стійки обрамлення (йде спереду від mod_y0 на повну mod_depth)
         cap_z0 = mod_z1 - board_t
         out << {
           name: 'Кришка модуля шухляд',
@@ -343,7 +398,7 @@ module YoProstirTools
           dx: sec_w.mm, dy: mod_depth.mm, dz: board_t.mm
         }
 
-        # Бічні стійки модуля шухляд — ВКЛАДНІ під кришку (уступ step_mm спереду відносно торця кришки)
+        # Правило 3: стійки модуля примикають знизу до кришки модуля -> заглиблені на step_mm (1 мм)
         post_h     = cap_z0 - mod_z0
         post_y0    = mod_y0 + step_mm
         post_depth = [mod_depth - step_mm, 10.0].max
@@ -354,7 +409,6 @@ module YoProstirTools
           add_frame_post_parts(out, 'Стійка модуля шухляд (права)', sx1 - right_t, right_t, board_t, post_y0, post_depth, mod_z0, post_h)
         end
 
-        # Розрахунок шухляд за формулами Blum Tandem
         n = [[cfg[:num_drawers].to_i, 1].max, 12].min
         opening_h = cap_z0 - mod_z0
 
@@ -367,7 +421,6 @@ module YoProstirTools
 
         fac_h = net_fac_h / n.to_f
 
-        # Геометрія короба Blum Tandem
         box_dsp_t   = [cfg[:box_dsp_t].to_f, 12.0].max
         bottom_t    = [cfg[:bottom_t].to_f, 3.0].max
         facade_t    = [cfg[:facade_t].to_f, 10.0].max
@@ -377,8 +430,6 @@ module YoProstirTools
         box_w = skw + 2.0 * box_dsp_t
         return { parts: out, top_z_by_section: { sec_idx => mod_z1 } } if skw <= 20.0
 
-        # Доступна глибина всередині каркаса позаду вкладного фасаду
-        # Якщо є бічні стійки обрамлення, фасад заглиблюється ще на step_mm відносно переднього торця стійок
         has_any_post = (has_left && left_t > 0.1) || (has_right && right_t > 0.1)
         fac_y0 = post_y0 + (has_any_post ? step_mm : 0.0)
         avail_box_d = inner_back_y - fac_y0 - facade_t - 5.0
@@ -390,7 +441,6 @@ module YoProstirTools
              end
         skl = nl - 10.0
 
-        # Технологічні відступи Blum Tandem
         bottom_drop    = 12.0
         facade_bot_off = 24.5
         facade_top_off = 30.0
@@ -471,7 +521,7 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 3. РОЗРАХУНОК ПОЛИЦЬ ПО СЕКЦІЯХ (З УРАХУВАННЯМ МОДУЛЯ ШУХЛЯД)
+      # 3. РОЗРАХУНОК ПОЛИЦЬ ПО СЕКЦІЯХ (ПРАВИЛО 5: ВІД НАЙБІЛЬШ ЗАГЛИБЛЕНОГО)
       # -----------------------------------------------------------------------
       def calculate_shelf_gaps(total_len, num_items, shelf_t, raw_inputs)
         num_gaps = num_items + 1
@@ -522,12 +572,12 @@ module YoProstirTools
         result
       end
 
-      def build_shelves_for_zone(cfg, sections_x, z_bot_mm, z_top_mm, back_y_mm, group_tag, prefix, z_bot_overrides = {})
+      def build_shelves_for_zone(cfg, sections_x, z_bot_mm, z_top_mm, back_y_mm, group_tag, prefix, z_bot_overrides = {}, deepest_ref_y = 0.0)
         return [] unless cfg[:enabled]
 
         st = [cfg[:thickness].to_f, 1.0].max
         rec = cfg[:recess_enabled] ? [cfg[:recess_mm].to_f, 0.0].max : 0.0
-        sy0 = rec
+        sy0 = deepest_ref_y + rec
         s_depth = back_y_mm - sy0
         return [] if s_depth <= 5.0
 
@@ -568,7 +618,7 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 4. РОЗРАХУНОК ФАСАДІВ (ВІДСТУП 2.5 ММ ВІД КОРПУСУ)
+      # 4. РОЗРАХУНОК ФАСАДІВ (НАКЛАДНІ, ВКЛАДНІ, КОМБІНОВАНІ МІЖ СТІЙКАМИ)
       # -----------------------------------------------------------------------
       def calculate_segment_sizes(total_available_mm, num_facades, gap_between_mm, fixed_sizes)
         return nil if num_facades <= 0
@@ -606,27 +656,38 @@ module YoProstirTools
         end
       end
 
-      def build_facades_for_zone(cfg, base_x0, base_w, base_z0, base_h, t_board, group_tag, prefix, inset_z0 = nil)
+      def build_facades_for_zone(cfg, base_x0, base_w, base_z0, base_h, t_board, group_tag, prefix, inset_z0 = nil, fy0 = 0.0)
         return [] unless cfg[:enabled]
 
         n = cfg[:num_facades].to_i
         ft = cfg[:thickness].to_f
         return [] if n <= 0 || ft <= 0.0
 
-        if cfg[:mount] == 'inset'
+        mount = cfg[:mount].to_s
+        actual_in_z0 = inset_z0.nil? ? (base_z0 + t_board) : inset_z0
+        zone_top_in  = base_z0 + base_h - t_board
+
+        if mount == 'inset'
           zone_x0 = base_x0 + t_board
           zone_w  = base_w - 2.0 * t_board
-          actual_in_z0 = inset_z0.nil? ? (base_z0 + t_board) : inset_z0
-          zone_top_z   = base_z0 + base_h - t_board
           zone_z0 = actual_in_z0
-          zone_h  = zone_top_z - zone_z0
-          fy0     = 2.5
+          zone_h  = zone_top_in - zone_z0
+        elsif mount == 'inset_sides'
+          zone_x0 = base_x0 + t_board
+          zone_w  = base_w - 2.0 * t_board
+          oh = cfg[:overlay_horiz].to_s
+          cov_bot = %w[both bottom].include?(oh)
+          cov_top = %w[both top].include?(oh)
+
+          z_bot = cov_bot ? base_z0 : actual_in_z0
+          z_top = cov_top ? (base_z0 + base_h) : zone_top_in
+          zone_z0 = z_bot
+          zone_h  = z_top - z_bot
         else
           zone_x0 = base_x0
           zone_w  = base_w
           zone_z0 = base_z0
           zone_h  = base_h
-          fy0     = -(ft + 2.5)
         end
 
         avail_w = zone_w - (cfg[:gap_left].to_f + cfg[:gap_right].to_f)
@@ -682,15 +743,17 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 5. ЗАГАЛЬНИЙ РОЗРАХУНОК МОДУЛЯ (З УРАХУВАННЯМ ГАБАРИТУ ПІД ДЕКОР/ДОБОРИ)
+      # 5. ЗАГАЛЬНИЙ РОЗРАХУНОК МОДУЛЯ (5 ЗАФІКСОВАНИХ ПРАВИЛ)
       # -----------------------------------------------------------------------
       def compute_parts
+        # Правило 1: Задані габаритні розміри (Ш, В, Г) є незмінними
         total_w = [@params[:w].to_f, MAX_PART_LEN].min
         h       = @params[:h].to_f
         d       = [@params[:d].to_f, MAX_PART_LEN].min
         t       = @params[:thickness].to_f
         th      = @params[:hdf_thick].to_f
 
+        # Правило 3: Уступ вкладних елементів при неповній кромці (1 мм)
         step_mm     = @params[:inset_step_on] ? 1.0 : 0.0
 
         plinth_on   = @params[:plinth_on]
@@ -701,13 +764,22 @@ module YoProstirTools
         ent_on      = @params[:entresol_on]
         ent_h       = ent_on ? @params[:entresol_h].to_f : 0.0
 
-        bottom_is_inset = (@params[:bottom_type] == 'inset' || (plinth_on && plinth_mode == 'between'))
-        top_is_inset    = (@params[:top_type] == 'inset')
+        main_fac_info = analyze_zone_facade_intrusion(@params[:facades_main], step_mm)
+        ent_fac_info  = ent_on ? analyze_zone_facade_intrusion(@params[:facades_ent], step_mm) : analyze_zone_facade_intrusion(nil, step_mm)
+
+        eff_bottom_type = main_fac_info[:covers_bottom] ? 'inset' : @params[:bottom_type]
+        eff_top_type    = main_fac_info[:covers_top]    ? 'inset' : @params[:top_type]
+
+        bottom_is_inset = (eff_bottom_type == 'inset' || (plinth_on && plinth_mode == 'between'))
+        top_is_inset    = (eff_top_type == 'inset')
         max_main_h = MAX_PART_LEN + (bottom_is_inset ? 0.0 : t) + (top_is_inset ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
         h = [h, max_main_h].min
 
-        ent_bot_inset = (@params[:bottom_type] == 'inset')
-        ent_top_inset = (@params[:top_type] == 'inset')
+        eff_ent_bot_type = ent_fac_info[:covers_bottom] ? 'inset' : @params[:bottom_type]
+        eff_ent_top_type = ent_fac_info[:covers_top]    ? 'inset' : @params[:top_type]
+        ent_bot_inset = (eff_ent_bot_type == 'inset')
+        ent_top_inset = (eff_ent_top_type == 'inset')
+
         if ent_on && ent_h > 0
           max_ent_h = MAX_PART_LEN + (ent_bot_inset ? 0.0 : t) + (ent_top_inset ? 0.0 : t)
           ent_h = [ent_h, max_ent_h].min
@@ -717,8 +789,6 @@ module YoProstirTools
         carcass_z1 = plinth_h + h
         total_h    = carcass_z1 + ent_h
 
-        # Якщо додано декор. панель або фальш-добір і висота дозволяє їх збудувати —
-        # віднімаємо їх товщину від ширини корпусу, щоб зовнішній габарит лишився рівно total_w
         sides_allowed = (total_h <= MAX_PART_LEN)
         left_add_t  = (sides_allowed && @params[:side_left] != 'none')  ? t : 0.0
         right_add_t = (sides_allowed && @params[:side_right] != 'none') ? t : 0.0
@@ -728,12 +798,21 @@ module YoProstirTools
 
         div_main    = @params[:div_main].to_i
         div_ent     = @params[:div_entresol].to_i
-        div_rec     = @params[:div_recess].to_f
+        div_step    = [@params[:div_recess].to_f, step_mm].max
 
-        rebate_depth   = 3.2
-        rebate_in      = 9.0
-        gap            = 1.0
-        front_overhang = 20.5 # 18 мм фасад + 2.5 мм відступ від корпусу
+        rebate_depth = 3.2
+        rebate_in    = 9.0
+        gap          = 1.0
+
+        # Правило 2 і 4: Товщина фасаду для вильоту декоративної панелі / фальш-добору = ft + 2.5 мм
+        active_ft = if main_fac_info[:enabled]
+                      main_fac_info[:thickness]
+                    elsif ent_on && ent_fac_info[:enabled]
+                      ent_fac_info[:thickness]
+                    else
+                      t
+                    end
+        front_overhang = active_ft + 2.5
 
         if plinth_on && plinth_mode == 'between'
           side_z0 = 0.0
@@ -750,9 +829,22 @@ module YoProstirTools
         d_bottom_raw = (is_inset_back && !@params[:rebate_bottom]) ? (d - rebate_depth) : d
         d_top_raw    = (is_inset_back && !@params[:rebate_top])    ? (d - rebate_depth) : d
 
-        bot_y0     = bottom_is_inset ? step_mm : 0.0
-        top_y0     = top_is_inset    ? step_mm : 0.0
-        side_y0_m  = (!bottom_is_inset || !top_is_inset) ? step_mm : 0.0
+        # Правило 2 і 3: Бокові стійки — точка 0 по глибині корпусу (або +1 мм, якщо дно/кришка накладні на них)
+        side_y0_m = (!bottom_is_inset || !top_is_inset) ? step_mm : 0.0
+
+        # Правило 3 і 4: Вкладне дно/кришка заглиблені на 1 мм від боковини,
+        # а якщо на них накладається фасад — від фасаду завжди 2.5 мм (safe_inner_y)
+        bot_y0 = if bottom_is_inset
+                   [side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : 0.0].max
+                 else
+                   0.0
+                 end
+
+        top_y0 = if top_is_inset
+                   [side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : 0.0].max
+                 else
+                   0.0
+                 end
 
         d_left_m   = [d_left_raw - side_y0_m, 10.0].max
         d_right_m  = [d_right_raw - side_y0_m, 10.0].max
@@ -760,12 +852,17 @@ module YoProstirTools
         d_top      = [d_top_raw - top_y0, 10.0].max
 
         inner_back_y   = is_inset_back ? (d - rebate_depth) : d
-        eff_div_rec    = [div_rec, step_mm].max
+
+        # Правило 3 і 4: Внутрішня стійка ставиться завжди на дно і кришку -> заглиблена відносно них на 1 мм,
+        # але не ближче ніж зазор 2.5 мм від фасаду (safe_inner_y)
+        horiz_deepest  = [bot_y0, top_y0].max
+        main_safe_y    = main_fac_info[:safe_inner_y]
+        eff_div_rec    = [horiz_deepest + div_step, main_safe_y].max
         div_depth      = [inner_back_y - eff_div_rec, 10.0].max
 
         parts = []
 
-        # --- ОСНОВНИЙ КОРПУС (з урахуванням зміщення cx0 та чистої ширини w) ---
+        # --- ОСНОВНИЙ КОРПУС ---
         parts << { name: 'Стійка ліва', role: :side, group: :main, x: cx0.mm, y: side_y0_m.mm, z: side_z0.mm, dx: t.mm, dy: d_left_m.mm, dz: side_h.mm }
         parts << { name: 'Стійка права', role: :side, group: :main, x: (cx0 + w - t).mm, y: side_y0_m.mm, z: side_z0.mm, dx: t.mm, dy: d_right_m.mm, dz: side_h.mm }
 
@@ -787,7 +884,6 @@ module YoProstirTools
         end
         parts << { name: 'Кришка', role: :horizontal, group: :main, x: top_x.mm, y: top_y0.mm, z: (carcass_z1 - t).mm, dx: top_w.mm, dy: d_top.mm, dz: t.mm }
 
-        # Внутрішні стійки основного корпусу + межі секцій по X
         main_sections = []
         if div_main > 0
           inner_w = w - 2.0 * t
@@ -808,11 +904,15 @@ module YoProstirTools
           main_sections << [cx0 + t, cx0 + w - t]
         end
 
-        # 1) Модуль внутрішніх шухляд (стійки та фасади обрамлення з уступом step_mm спереду)
-        drawer_res = build_drawer_module(@params[:drawer_mod], main_sections, carcass_z0 + t, carcass_z1 - t, inner_back_y, t, step_mm)
+        # Правило 5: Найбільш заглиблений опорний елемент корпусу для полиць та внутрішніх модулів
+        deepest_for_main_shelves = [horiz_deepest, main_safe_y]
+        deepest_for_main_shelves << eff_div_rec if div_main > 0
+        main_shelves_ref_y = deepest_for_main_shelves.max
+
+        drawer_front_ref_y = [horiz_deepest, main_safe_y].max
+        drawer_res = build_drawer_module(@params[:drawer_mod], main_sections, carcass_z0 + t, carcass_z1 - t, inner_back_y, t, step_mm, drawer_front_ref_y)
         parts.concat(drawer_res[:parts])
 
-        # 2) Полиці основного корпусу (з урахуванням висоти модуля шухляд)
         parts.concat(
           build_shelves_for_zone(
             @params[:shelves_main],
@@ -822,11 +922,11 @@ module YoProstirTools
             inner_back_y,
             :shelves,
             '',
-            drawer_res[:top_z_by_section]
+            drawer_res[:top_z_by_section],
+            main_shelves_ref_y
           )
         )
 
-        # Цоколь
         if plinth_on && plinth_h > 0
           if plinth_mode == 'under'
             pl_x = cx0
@@ -835,12 +935,12 @@ module YoProstirTools
           else
             pl_x = cx0 + t
             pl_w = w - 2.0 * t
-            pl_y = [plinth_rec, step_mm].max
+            base_pl_y = main_fac_info[:covers_bottom] ? (main_safe_y + plinth_rec) : (side_y0_m + step_mm + plinth_rec)
+            pl_y = base_pl_y
           end
           parts << { name: 'Цоколь', role: :plinth, group: :main, x: pl_x.mm, y: pl_y.mm, z: 0.mm, dx: pl_w.mm, dy: t.mm, dz: plinth_h.mm }
         end
 
-        # Задня стінка основного корпусу (ХДФ)
         if @params[:back_type] == 'overlay'
           hdf_x = cx0 + gap
           hdf_z = carcass_z0 + gap
@@ -863,22 +963,32 @@ module YoProstirTools
         end
         parts << { name: 'Задня стінка (ХДФ)', role: :hdf, group: :main, x: hdf_x.mm, y: hdf_y.mm, z: hdf_z.mm, dx: hdf_w.mm, dy: th.mm, dz: hdf_h.mm }
 
-        # Фасади основного корпусу (відлік 0 — від підлоги; верх — carcass_z1)
-        parts.concat(build_facades_for_zone(@params[:facades_main], cx0, w, 0.0, carcass_z1, t, :facades, '', carcass_z0 + t))
+        parts.concat(build_facades_for_zone(@params[:facades_main], cx0, w, 0.0, carcass_z1, t, :facades, '', carcass_z0 + t, main_fac_info[:fy0]))
 
         # --- АНТРЕСОЛЬ ---
         if ent_on && ent_h > 0
           ent_z0 = carcass_z1
           ent_z1 = total_h
+          ent_safe_y = ent_fac_info[:safe_inner_y]
 
-          ent_bot_y0    = ent_bot_inset ? step_mm : 0.0
-          ent_top_y0    = ent_top_inset ? step_mm : 0.0
-          ent_side_y0   = (!ent_bot_inset || !ent_top_inset) ? step_mm : 0.0
+          ent_side_y0 = (!ent_bot_inset || !ent_top_inset) ? step_mm : 0.0
 
-          ent_d_left    = [d_left_raw - ent_side_y0, 10.0].max
-          ent_d_right   = [d_right_raw - ent_side_y0, 10.0].max
-          ent_d_bottom  = [d_bottom_raw - ent_bot_y0, 10.0].max
-          ent_d_top     = [d_top_raw - ent_top_y0, 10.0].max
+          ent_bot_y0 = if ent_bot_inset
+                         [ent_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : 0.0].max
+                       else
+                         0.0
+                       end
+
+          ent_top_y0 = if ent_top_inset
+                         [ent_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : 0.0].max
+                       else
+                         0.0
+                       end
+
+          ent_d_left   = [d_left_raw - ent_side_y0, 10.0].max
+          ent_d_right  = [d_right_raw - ent_side_y0, 10.0].max
+          ent_d_bottom = [d_bottom_raw - ent_bot_y0, 10.0].max
+          ent_d_top    = [d_top_raw - ent_top_y0, 10.0].max
 
           ent_side_z0 = ent_z0 + (ent_bot_inset ? 0.0 : t)
           ent_side_z1 = ent_z1 - (ent_top_inset ? 0.0 : t)
@@ -895,6 +1005,10 @@ module YoProstirTools
           ent_top_w = ent_top_inset ? (w - 2.0 * t) : w
           parts << { name: 'Кришка (антресоль)', role: :entresol, group: :entresol, x: ent_top_x.mm, y: ent_top_y0.mm, z: (ent_z1 - t).mm, dx: ent_top_w.mm, dy: ent_d_top.mm, dz: t.mm }
 
+          ent_horiz_deepest = [ent_bot_y0, ent_top_y0].max
+          ent_div_rec       = [ent_horiz_deepest + div_step, ent_safe_y].max
+          ent_div_depth     = [inner_back_y - ent_div_rec, 10.0].max
+
           ent_sections = []
           if div_ent > 0
             inner_w = w - 2.0 * t
@@ -908,17 +1022,19 @@ module YoProstirTools
               ent_sections << [cur_sx, ediv_x]
               cur_sx = ediv_x + t
               label = div_ent == 1 ? 'Стійка внутрішня (антресоль)' : "Стійка внутрішня #{idx} (антресоль)"
-              parts << { name: label, role: :divider, group: :entresol, x: ediv_x.mm, y: eff_div_rec.mm, z: ediv_z0.mm, dx: t.mm, dy: div_depth.mm, dz: ediv_h.mm }
+              parts << { name: label, role: :divider, group: :entresol, x: ediv_x.mm, y: ent_div_rec.mm, z: ediv_z0.mm, dx: t.mm, dy: ent_div_depth.mm, dz: ediv_h.mm }
             end
             ent_sections << [cur_sx, cx0 + w - t]
           else
             ent_sections << [cx0 + t, cx0 + w - t]
           end
 
-          # Полиці антресолі
-          parts.concat(build_shelves_for_zone(@params[:shelves_ent], ent_sections, ent_z0 + t, ent_z1 - t, inner_back_y, :shelves, 'Антр. '))
+          deepest_for_ent_shelves = [ent_horiz_deepest, ent_safe_y]
+          deepest_for_ent_shelves << ent_div_rec if div_ent > 0
+          ent_shelves_ref_y = deepest_for_ent_shelves.max
 
-          # ХДФ антресолі
+          parts.concat(build_shelves_for_zone(@params[:shelves_ent], ent_sections, ent_z0 + t, ent_z1 - t, inner_back_y, :shelves, 'Антр. ', {}, ent_shelves_ref_y))
+
           if @params[:back_type] == 'overlay'
             ehdf_x = cx0 + gap
             ehdf_z = ent_z0 + gap
@@ -939,11 +1055,10 @@ module YoProstirTools
           end
           parts << { name: 'Задня стінка антресолі (ХДФ)', role: :hdf, group: :entresol, x: ehdf_x.mm, y: ehdf_y.mm, z: ehdf_z.mm, dx: ehdf_w.mm, dy: th.mm, dz: ehdf_h.mm }
 
-          # Фасади антресолі
-          parts.concat(build_facades_for_zone(@params[:facades_ent], cx0, w, ent_z0, ent_h, t, :facades, 'Антр. '))
+          parts.concat(build_facades_for_zone(@params[:facades_ent], cx0, w, ent_z0, ent_h, t, :facades, 'Антр. ', nil, ent_fac_info[:fy0]))
         end
 
-        # --- ДЕКОРАТИВНІ ПАНЕЛІ / ФАЛЬШ-ДОБОРИ (вписуються в загальний габарит 0..total_w) ---
+        # --- ДЕКОРАТИВНІ ПАНЕЛІ / ФАЛЬШ-ДОБОРИ (ПРАВИЛО 2 І 4: ВИЛІТ ВПЕРЕД НА ТОВЩИНУ ФАСАДУ + 2.5 ММ) ---
         if sides_allowed
           deco_y0 = -front_overhang
 
@@ -1188,9 +1303,12 @@ module YoProstirTools
       def parse_facade_cfg(raw)
         return default_facade_config unless raw.is_a?(Hash)
         n = [Helpers.parse_int(raw['num_facades']), 1].max
+        mount = %w[overlay inset inset_sides].include?(raw['mount']) ? raw['mount'] : 'overlay'
+        oh = %w[both bottom top].include?(raw['overlay_horiz']) ? raw['overlay_horiz'] : 'both'
         {
           enabled: !!raw['enabled'],
-          mount: raw['mount'] == 'inset' ? 'inset' : 'overlay',
+          mount: mount,
+          overlay_horiz: oh,
           direction: raw['direction'] == 'Height' ? 'Height' : 'Width',
           thickness: [Helpers.parse_float(raw['thickness']), 1.0].max,
           num_facades: n,
@@ -1365,7 +1483,7 @@ module YoProstirTools
               <div class="row" style="margin-top:7px; padding-top:7px; border-top:1px solid #eef2f6;">
                 <label class="chk">
                   <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
-                  <span>Уступ вкладних деталей спереду (1 мм)</span>
+                  <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
                 </label>
               </div>
             </div>
@@ -1375,17 +1493,20 @@ module YoProstirTools
               <div class="card-title">Конструктив корпусу</div>
               <div class="row">
                 <label>Дно</label>
-                <div class="seg">
-                  <button class="active" onclick="setSeg('bottom_type', 'inset', this)">Вкладне</button>
-                  <button onclick="setSeg('bottom_type', 'overlay', this)">Накладне</button>
+                <div class="seg" id="seg_bottom_type">
+                  <button class="active" data-val="inset" onclick="setSeg('bottom_type', 'inset', this)">Вкладне</button>
+                  <button data-val="overlay" onclick="setSeg('bottom_type', 'overlay', this)">Накладне</button>
                 </div>
               </div>
               <div class="row">
                 <label>Кришка</label>
-                <div class="seg">
-                  <button class="active" onclick="setSeg('top_type', 'inset', this)">Вкладна</button>
-                  <button onclick="setSeg('top_type', 'overlay', this)">Накладна</button>
+                <div class="seg" id="seg_top_type">
+                  <button class="active" data-val="inset" onclick="setSeg('top_type', 'inset', this)">Вкладна</button>
+                  <button data-val="overlay" onclick="setSeg('top_type', 'overlay', this)">Накладна</button>
                 </div>
+              </div>
+              <div id="horiz_lock_note" class="warn-bar hidden" style="margin-top:4px; margin-bottom:6px;">
+                Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки фасад вкладений між стійками з накладанням на них.
               </div>
               <div class="row">
                 <label>Задня стінка (ХДФ)</label>
@@ -1452,8 +1573,8 @@ module YoProstirTools
                 </div>
 
                 <div class="row hidden" id="div_recess_row">
-                  <label>Заглиблення стійки спереду (мм)</label>
-                  <input type="number" id="div_recess" value="2" step="0.5" oninput="sync()">
+                  <label>Заглиблення стійки від дна/кришки (мм)</label>
+                  <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
                 </div>
               </div>
             </div>
@@ -1515,7 +1636,7 @@ module YoProstirTools
               </div>
             </div>
 
-            <!-- 5. ЗГОРНУТЕ ВІКНО: ВНУТРІШНІ ШУХЛЯДИ (BLUM TANDEM) — ПЕРЕД ПОЛИЦЯМИ -->
+            <!-- 5. ЗГОРНУТЕ ВІКНО: ВНУТРІШНІ ШУХЛЯДИ (BLUM TANDEM) -->
             <div class="acc-card" id="acc_drawers">
               <div class="acc-header" onclick="toggleAcc('acc_drawers')">
                 <span class="acc-title" id="acc_drawers_arrow">▸ Внутрішні шухляди (Tandem)</span>
@@ -1609,7 +1730,7 @@ module YoProstirTools
                   enabled: false,
                   thickness: 18,
                   recess_enabled: true,
-                  recess_mm: 10,
+                  recess_mm: 20,
                   sections: [
                     { num_items: 3, raw_gaps: ['', '', '', ''] },
                     { num_items: 3, raw_gaps: ['', '', '', ''] },
@@ -1620,7 +1741,7 @@ module YoProstirTools
                   enabled: false,
                   thickness: 18,
                   recess_enabled: true,
-                  recess_mm: 10,
+                  recess_mm: 20,
                   sections: [
                     { num_items: 1, raw_gaps: ['', ''] },
                     { num_items: 1, raw_gaps: ['', ''] },
@@ -1628,16 +1749,77 @@ module YoProstirTools
                   ]
                 },
                 facades_main: {
-                  enabled: false, mount: 'overlay', direction: 'Width', thickness: 18, num_facades: 2,
+                  enabled: false, mount: 'overlay', overlay_horiz: 'both', direction: 'Width', thickness: 18, num_facades: 2,
                   gap_between: 3, gap_left: 1.5, gap_right: 1.5, gap_top: 1.5, gap_bottom: 1.5,
                   fixed_sizes: [null, null], custom_names: ['', '']
                 },
                 facades_ent: {
-                  enabled: false, mount: 'overlay', direction: 'Width', thickness: 18, num_facades: 2,
+                  enabled: false, mount: 'overlay', overlay_horiz: 'both', direction: 'Width', thickness: 18, num_facades: 2,
                   gap_between: 3, gap_left: 1.5, gap_right: 1.5, gap_top: 1.5, gap_bottom: 1.5,
                   fixed_sizes: [null, null], custom_names: ['', '']
                 }
               };
+
+              // Безпечна передня межа корпусу за фасадом (Правила 3 і 4: уступ + товщина + 2.5 мм зазор)
+              function getZoneSafeInnerYJS(zone) {
+                const fcfg = zone === 'ent' ? state.facades_ent : state.facades_main;
+                const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
+
+                let facSafe = 0.0;
+                if (fcfg && fcfg.enabled && (fcfg.mount === 'inset' || fcfg.mount === 'inset_sides')) {
+                  facSafe = stepMm + (parseFloat(fcfg.thickness) || 18.0) + 2.5;
+                }
+
+                const botInset = (state.bottom_type === 'inset' || (zone === 'main' && state.plinth_on && state.plinth_mode === 'between'));
+                const topInset = (state.top_type === 'inset');
+                const sideY0 = (!botInset || !topInset) ? stepMm : 0.0;
+                const horizY0 = (botInset || topInset) ? (sideY0 + stepMm) : 0.0;
+
+                return Math.max(facSafe, horizY0);
+              }
+
+              function syncHorizontalLocks() {
+                const fm = state.facades_main;
+                const fe = state.facades_ent;
+
+                const mainCovBot = fm.enabled && fm.mount === 'inset_sides' && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'bottom');
+                const mainCovTop = fm.enabled && fm.mount === 'inset_sides' && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'top');
+
+                const entCovBot = state.entresol_on && fe.enabled && fe.mount === 'inset_sides' && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'bottom');
+                const entCovTop = state.entresol_on && fe.enabled && fe.mount === 'inset_sides' && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'top');
+
+                const lockBottom = mainCovBot || entCovBot;
+                const lockTop    = mainCovTop || entCovTop;
+
+                const segBot = document.getElementById('seg_bottom_type');
+                if (segBot) {
+                  if (lockBottom && state.bottom_type !== 'inset') {
+                    state.bottom_type = 'inset';
+                  }
+                  Array.from(segBot.children).forEach(btn => {
+                    const val = btn.getAttribute('data-val');
+                    btn.classList.toggle('active', val === state.bottom_type);
+                    btn.disabled = lockBottom;
+                  });
+                }
+
+                const segTop = document.getElementById('seg_top_type');
+                if (segTop) {
+                  if (lockTop && state.top_type !== 'inset') {
+                    state.top_type = 'inset';
+                  }
+                  Array.from(segTop.children).forEach(btn => {
+                    const val = btn.getAttribute('data-val');
+                    btn.classList.toggle('active', val === state.top_type);
+                    btn.disabled = lockTop;
+                  });
+                }
+
+                const noteEl = document.getElementById('horiz_lock_note');
+                if (noteEl) {
+                  noteEl.classList.toggle('hidden', !(lockBottom || lockTop));
+                }
+              }
 
               function getCarcassWidthJS() {
                 const totalW = parseFloat(document.getElementById('w').value) || 1000;
@@ -1653,6 +1835,8 @@ module YoProstirTools
               }
 
               function enforcePartLimits() {
+                syncHorizontalLocks();
+
                 const t = parseFloat(document.getElementById('thickness').value) || 18;
                 const ph = state.plinth_on ? (parseFloat(document.getElementById('plinth_h').value) || 0) : 0;
 
@@ -1810,7 +1994,8 @@ module YoProstirTools
                 const lw = Math.max(0, secW - leftT - rightT);
                 const skw = Math.max(0, lw - 49.0);
 
-                const modY0 = parseFloat(dm.front_recess) || 0;
+                const chamberFrontY = getZoneSafeInnerYJS('main');
+                const modY0 = chamberFrontY + (parseFloat(dm.front_recess) || 0);
                 const postY0 = modY0 + stepMm;
                 const hasAnyPost = (hasLeft && leftT > 0.1) || (hasRight && rightT > 0.1);
                 const facY0 = postY0 + (hasAnyPost ? stepMm : 0.0);
@@ -2166,7 +2351,7 @@ module YoProstirTools
                       <input type="number" min="1" step="0.5" value="${cfg.thickness}" style="width:75px;" oninput="updateShelfBase('thickness', this.value)">
                     </div>
                     <div class="row">
-                      <label>Втопленість спереду (мм)</label>
+                      <label>Втопленість від передньої лінії (мм)</label>
                       <div style="display:flex; gap:6px; align-items:center;">
                         <input type="checkbox" ${cfg.recess_enabled ? 'checked' : ''} onchange="updateShelfBase('recess_enabled', this.checked)">
                         <input type="number" min="0" step="0.5" value="${cfg.recess_mm}" style="width:65px;" ${!cfg.recess_enabled ? 'disabled' : ''} oninput="updateShelfBase('recess_mm', this.value)">
@@ -2255,7 +2440,7 @@ module YoProstirTools
               }
 
               // ---------------------------------------------------------------
-              // ФАСАДИ
+              // ФАСАДИ (НАКЛАДНІ / ВКЛАДНІ / КОМБІНОВАНІ МІЖ СТІЙКАМИ)
               // ---------------------------------------------------------------
               function switchFacadeZone(zone, el) {
                 state.active_facade_zone = zone;
@@ -2292,8 +2477,25 @@ module YoProstirTools
                       <div class="seg">
                         <button class="${cfg.mount === 'overlay' ? 'active' : ''}" onclick="setFacadeField('mount', 'overlay', true)">Накладні</button>
                         <button class="${cfg.mount === 'inset' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset', true)">Вкладні</button>
+                        <button class="${cfg.mount === 'inset_sides' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset_sides', true)" title="Вкладні між стійками, але накладні на дно/кришку">Вкл. між стійками</button>
                       </div>
                     </div>
+                  `;
+
+                  if (cfg.mount === 'inset_sides') {
+                    html += `
+                      <div class="row">
+                        <label>Накладання по висоті (дно / кришка)</label>
+                        <div class="seg">
+                          <button class="${cfg.overlay_horiz === 'both' ? 'active' : ''}" onclick="setFacadeField('overlay_horiz', 'both', true)">Дно і кришка</button>
+                          <button class="${cfg.overlay_horiz === 'bottom' ? 'active' : ''}" onclick="setFacadeField('overlay_horiz', 'bottom', true)">Тільки дно</button>
+                          <button class="${cfg.overlay_horiz === 'top' ? 'active' : ''}" onclick="setFacadeField('overlay_horiz', 'top', true)">Тільки кришка</button>
+                        </div>
+                      </div>
+                    `;
+                  }
+
+                  html += `
                     <div class="row">
                       <label>Напрямок поділу</label>
                       <div class="seg">
@@ -2375,14 +2577,18 @@ module YoProstirTools
               function setFacadeEnabled(val) {
                 const zKey = state.active_facade_zone === 'ent' ? 'facades_ent' : 'facades_main';
                 state[zKey].enabled = val;
+                enforcePartLimits();
                 renderFacadeZone();
+                renderDrawerModule();
                 sync();
               }
 
               function setFacadeField(field, val, rerender = false) {
                 const zKey = state.active_facade_zone === 'ent' ? 'facades_ent' : 'facades_main';
                 state[zKey][field] = val;
+                enforcePartLimits();
                 if (rerender) renderFacadeZone();
+                renderDrawerModule();
                 sync();
               }
 
@@ -2535,7 +2741,7 @@ module YoProstirTools
                   entresol_h: parseFloat(document.getElementById('entresol_h').value) || 500,
                   div_main: state.div_main,
                   div_entresol: state.entresol_on ? state.div_entresol : 0,
-                  div_recess: parseFloat(document.getElementById('div_recess').value) || 2,
+                  div_recess: parseFloat(document.getElementById('div_recess').value) || 1,
                   drawer_mod: state.drawer_mod,
                   shelves_main: state.shelves_main,
                   shelves_ent: state.entresol_on ? state.shelves_ent : { enabled: false },
