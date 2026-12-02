@@ -84,10 +84,10 @@ module YoProstirTools
 
       def default_params
         {
-          name: 'Тумба',
+          name: '001Шафа/',
           w: 1000.0,
           h: 2100.0,
-          d: 576.0,
+          d: 600.0,
           thickness: 18.0,
           hdf_thick: 3.0,
           inset_step_on: true,
@@ -109,6 +109,8 @@ module YoProstirTools
           entresol_h: 500.0,
           div_main: 0,
           div_entresol: 0,
+          div_main_widths: ['', '', ''],
+          div_ent_widths: ['', '', ''],
           div_recess: 1.0,
           drawer_mod: default_drawer_module_cfg,
           shelves_main: default_shelf_zone_cfg(3),
@@ -267,18 +269,63 @@ module YoProstirTools
         ]
       end
 
-      # Правила 2, 3, 4:
-      # - Напівнакладний/накладний фасад стоїть спереду на y = -(ft + 2.5) (зазор 2.5 мм до y = 0).
-      # - Вкладний фасад (inset / inset_sides) стоїть на y = step_mm (уступ 1 мм від боковини y = 0),
-      #   а найближчий елемент корпусу за ним починається не ближче ніж з (fy0 + ft + 2.5).
-      def analyze_zone_facade_intrusion(fcfg, step_mm)
+      def calculate_shelf_gaps(total_len, num_items, item_t, raw_inputs)
+        num_gaps = num_items + 1
+        net_span = total_len - (num_items * item_t)
+        return Array.new(num_gaps, 0.0) if net_span < -0.01
+
+        fixed_vals = Array.new(num_gaps, nil)
+        auto_indices = []
+        fixed_sum = 0.0
+
+        num_gaps.times do |i|
+          raw = raw_inputs ? raw_inputs[i] : nil
+          if !raw.nil? && !raw.to_s.strip.empty?
+            str = raw.to_s.strip
+            if str =~ /\A\d+([.,]\d+)?\z/
+              val = str.tr(',', '.').to_f
+              r = val.round(1)
+              fixed_vals[i] = r
+              fixed_sum = (fixed_sum + r).round(1)
+            else
+              auto_indices << i
+            end
+          else
+            auto_indices << i
+          end
+        end
+
+        return Array.new(num_gaps) { |i| (fixed_vals[i] || 0.0).round(1) } if auto_indices.empty?
+
+        remainder = net_span - fixed_sum
+        return Array.new(num_gaps) { |i| (fixed_vals[i] || 0.0).round(1) } if remainder < -0.01
+
+        each_auto = ([remainder, 0.0].max / auto_indices.length.to_f).round(1)
+        result = Array.new(num_gaps, 0.0)
+        sum_before_last = 0.0
+        last_auto_idx = auto_indices.last
+
+        num_gaps.times do |i|
+          if !fixed_vals[i].nil?
+            result[i] = fixed_vals[i]
+          elsif i != last_auto_idx
+            result[i] = each_auto
+          end
+          sum_before_last = (sum_before_last + result[i]).round(1) if i != last_auto_idx
+        end
+
+        result[last_auto_idx] = [(net_span - sum_before_last).round(1), 0.0].max
+        result
+      end
+
+      def analyze_zone_facade_intrusion(fcfg, step_mm, carcass_y0)
         unless fcfg && fcfg[:enabled]
           return {
             enabled: false,
             mount: 'none',
             thickness: 0.0,
-            fy0: 0.0,
-            safe_inner_y: 0.0,
+            fy0: carcass_y0,
+            safe_inner_y: carcass_y0,
             covers_bottom: false,
             covers_top: false
           }
@@ -288,7 +335,7 @@ module YoProstirTools
         ft    = fcfg[:thickness].to_f
 
         if mount == 'inset'
-          fy0 = step_mm
+          fy0 = carcass_y0 + step_mm
           {
             enabled: true,
             mount: mount,
@@ -299,7 +346,7 @@ module YoProstirTools
             covers_top: false
           }
         elsif mount == 'inset_sides'
-          fy0 = step_mm
+          fy0 = carcass_y0 + step_mm
           oh = fcfg[:overlay_horiz].to_s
           {
             enabled: true,
@@ -315,8 +362,8 @@ module YoProstirTools
             enabled: true,
             mount: 'overlay',
             thickness: ft,
-            fy0: -(ft + 2.5),
-            safe_inner_y: 0.0,
+            fy0: carcass_y0 - (ft + 2.5),
+            safe_inner_y: carcass_y0,
             covers_bottom: false,
             covers_top: false
           }
@@ -398,7 +445,6 @@ module YoProstirTools
           dx: sec_w.mm, dy: mod_depth.mm, dz: board_t.mm
         }
 
-        # Правило 3: стійки модуля примикають знизу до кришки модуля -> заглиблені на step_mm (1 мм)
         post_h     = cap_z0 - mod_z0
         post_y0    = mod_y0 + step_mm
         post_depth = [mod_depth - step_mm, 10.0].max
@@ -458,7 +504,6 @@ module YoProstirTools
 
         box_x0   = opening_xc - box_w * 0.5
         inner_x0 = opening_xc - skw * 0.5
-        inner_x1 = opening_xc + skw * 0.5
         side_x_r = opening_xc + box_w * 0.5 - box_dsp_t
 
         cur_fac_z0 = mod_z0 + g_bot
@@ -470,9 +515,10 @@ module YoProstirTools
           side_z0   = bottom_z0 - bottom_drop
 
           sub_tag = :"drawer_#{i + 1}"
+          d_prefix = "Шухляда #{i + 1} - "
 
           out << {
-            name: 'Фасад шухляди',
+            name: "#{d_prefix}Фасад шухляди",
             role: :drawer_facade,
             group: sub_tag,
             x: fac_x0.mm, y: fac_y0.mm, z: fz0.mm,
@@ -480,7 +526,7 @@ module YoProstirTools
           }
 
           out << {
-            name: 'Боковина_Л',
+            name: "#{d_prefix}Боковина_Л",
             role: :drawer_box,
             group: sub_tag,
             x: box_x0.mm, y: box_y0.mm, z: side_z0.mm,
@@ -488,7 +534,7 @@ module YoProstirTools
           }
 
           out << {
-            name: 'Боковина_П',
+            name: "#{d_prefix}Боковина_П",
             role: :drawer_box,
             group: sub_tag,
             x: side_x_r.mm, y: box_y0.mm, z: side_z0.mm,
@@ -496,7 +542,7 @@ module YoProstirTools
           }
 
           out << {
-            name: 'Задня_стінка',
+            name: "#{d_prefix}Задня_стінка",
             role: :drawer_box,
             group: sub_tag,
             x: inner_x0.mm, y: (box_y1 - box_dsp_t).mm, z: bottom_z0.mm,
@@ -504,7 +550,7 @@ module YoProstirTools
           }
 
           out << {
-            name: 'Дно',
+            name: "#{d_prefix}Дно",
             role: :drawer_box,
             group: sub_tag,
             x: inner_x0.mm, y: box_y0.mm, z: bottom_z0.mm,
@@ -521,57 +567,8 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 3. РОЗРАХУНОК ПОЛИЦЬ ПО СЕКЦІЯХ (ПРАВИЛО 5: ВІД НАЙБІЛЬШ ЗАГЛИБЛЕНОГО)
+      # 3. РОЗРАХУНОК ПОЛИЦЬ ПО СЕКЦІЯХ
       # -----------------------------------------------------------------------
-      def calculate_shelf_gaps(total_len, num_items, shelf_t, raw_inputs)
-        num_gaps = num_items + 1
-        net_span = total_len - (num_items * shelf_t)
-        return Array.new(num_gaps, 0.0) if net_span < -0.01
-
-        fixed_vals = Array.new(num_gaps, nil)
-        auto_indices = []
-        fixed_sum = 0.0
-
-        num_gaps.times do |i|
-          raw = raw_inputs ? raw_inputs[i] : nil
-          if !raw.nil? && !raw.to_s.strip.empty?
-            str = raw.to_s.strip
-            if str =~ /\A\d+([.,]\d+)?\z/
-              val = str.tr(',', '.').to_f
-              r = val.round(1)
-              fixed_vals[i] = r
-              fixed_sum = (fixed_sum + r).round(1)
-            else
-              auto_indices << i
-            end
-          else
-            auto_indices << i
-          end
-        end
-
-        return Array.new(num_gaps) { |i| (fixed_vals[i] || 0.0).round(1) } if auto_indices.empty?
-
-        remainder = net_span - fixed_sum
-        return Array.new(num_gaps) { |i| (fixed_vals[i] || 0.0).round(1) } if remainder < -0.01
-
-        each_auto = ([remainder, 0.0].max / auto_indices.length.to_f).round(1)
-        result = Array.new(num_gaps, 0.0)
-        sum_before_last = 0.0
-        last_auto_idx = auto_indices.last
-
-        num_gaps.times do |i|
-          if !fixed_vals[i].nil?
-            result[i] = fixed_vals[i]
-          elsif i != last_auto_idx
-            result[i] = each_auto
-          end
-          sum_before_last = (sum_before_last + result[i]).round(1) if i != last_auto_idx
-        end
-
-        result[last_auto_idx] = [(net_span - sum_before_last).round(1), 0.0].max
-        result
-      end
-
       def build_shelves_for_zone(cfg, sections_x, z_bot_mm, z_top_mm, back_y_mm, group_tag, prefix, z_bot_overrides = {}, deepest_ref_y = 0.0)
         return [] unless cfg[:enabled]
 
@@ -743,17 +740,15 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 5. ЗАГАЛЬНИЙ РОЗРАХУНОК МОДУЛЯ (5 ЗАФІКСОВАНИХ ПРАВИЛ)
+      # 5. ЗАГАЛЬНИЙ РОЗРАХУНОК МОДУЛЯ (ПОВНА ГЛИБИНА ВИРОБУ 0 .. Г)
       # -----------------------------------------------------------------------
       def compute_parts
-        # Правило 1: Задані габаритні розміри (Ш, В, Г) є незмінними
         total_w = [@params[:w].to_f, MAX_PART_LEN].min
         h       = @params[:h].to_f
-        d       = [@params[:d].to_f, MAX_PART_LEN].min
+        total_d = [@params[:d].to_f, MAX_PART_LEN].min
         t       = @params[:thickness].to_f
         th      = @params[:hdf_thick].to_f
 
-        # Правило 3: Уступ вкладних елементів при неповній кромці (1 мм)
         step_mm     = @params[:inset_step_on] ? 1.0 : 0.0
 
         plinth_on   = @params[:plinth_on]
@@ -764,8 +759,22 @@ module YoProstirTools
         ent_on      = @params[:entresol_on]
         ent_h       = ent_on ? @params[:entresol_h].to_f : 0.0
 
-        main_fac_info = analyze_zone_facade_intrusion(@params[:facades_main], step_mm)
-        ent_fac_info  = ent_on ? analyze_zone_facade_intrusion(@params[:facades_ent], step_mm) : analyze_zone_facade_intrusion(nil, step_mm)
+        fmain_cfg = @params[:facades_main]
+        fent_cfg  = ent_on ? @params[:facades_ent] : nil
+
+        main_has_overlay = fmain_cfg && fmain_cfg[:enabled] && fmain_cfg[:mount].to_s == 'overlay'
+        ent_has_overlay  = fent_cfg  && fent_cfg[:enabled]  && fent_cfg[:mount].to_s == 'overlay'
+
+        front_setback = 0.0
+        front_setback = [front_setback, fmain_cfg[:thickness].to_f + 2.5].max if main_has_overlay
+        front_setback = [front_setback, fent_cfg[:thickness].to_f + 2.5].max  if ent_has_overlay
+
+        is_inset_back = (@params[:back_type] == 'inset')
+        carcass_y0    = front_setback
+        carcass_back  = is_inset_back ? total_d : (total_d - th)
+
+        main_fac_info = analyze_zone_facade_intrusion(fmain_cfg, step_mm, carcass_y0)
+        ent_fac_info  = analyze_zone_facade_intrusion(fent_cfg,  step_mm, carcass_y0)
 
         eff_bottom_type = main_fac_info[:covers_bottom] ? 'inset' : @params[:bottom_type]
         eff_top_type    = main_fac_info[:covers_top]    ? 'inset' : @params[:top_type]
@@ -804,16 +813,6 @@ module YoProstirTools
         rebate_in    = 9.0
         gap          = 1.0
 
-        # Правило 2 і 4: Товщина фасаду для вильоту декоративної панелі / фальш-добору = ft + 2.5 мм
-        active_ft = if main_fac_info[:enabled]
-                      main_fac_info[:thickness]
-                    elsif ent_on && ent_fac_info[:enabled]
-                      ent_fac_info[:thickness]
-                    else
-                      t
-                    end
-        front_overhang = active_ft + 2.5
-
         if plinth_on && plinth_mode == 'between'
           side_z0 = 0.0
         else
@@ -823,38 +822,32 @@ module YoProstirTools
         side_z1 = carcass_z1 - (top_is_inset ? 0.0 : t)
         side_h  = [[side_z1 - side_z0, 1.0].max, MAX_PART_LEN].min
 
-        is_inset_back = (@params[:back_type] == 'inset')
-        d_left_raw   = (is_inset_back && !@params[:rebate_left])   ? (d - rebate_depth) : d
-        d_right_raw  = (is_inset_back && !@params[:rebate_right])  ? (d - rebate_depth) : d
-        d_bottom_raw = (is_inset_back && !@params[:rebate_bottom]) ? (d - rebate_depth) : d
-        d_top_raw    = (is_inset_back && !@params[:rebate_top])    ? (d - rebate_depth) : d
+        y1_left_raw   = (is_inset_back && !@params[:rebate_left])   ? (carcass_back - rebate_depth) : carcass_back
+        y1_right_raw  = (is_inset_back && !@params[:rebate_right])  ? (carcass_back - rebate_depth) : carcass_back
+        y1_bottom_raw = (is_inset_back && !@params[:rebate_bottom]) ? (carcass_back - rebate_depth) : carcass_back
+        y1_top_raw    = (is_inset_back && !@params[:rebate_top])    ? (carcass_back - rebate_depth) : carcass_back
 
-        # Правило 2 і 3: Бокові стійки — точка 0 по глибині корпусу (або +1 мм, якщо дно/кришка накладні на них)
-        side_y0_m = (!bottom_is_inset || !top_is_inset) ? step_mm : 0.0
+        side_y0_m = carcass_y0 + ((!bottom_is_inset || !top_is_inset) ? step_mm : 0.0)
 
-        # Правило 3 і 4: Вкладне дно/кришка заглиблені на 1 мм від боковини,
-        # а якщо на них накладається фасад — від фасаду завжди 2.5 мм (safe_inner_y)
         bot_y0 = if bottom_is_inset
-                   [side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : 0.0].max
+                   [side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
-                   0.0
+                   carcass_y0
                  end
 
         top_y0 = if top_is_inset
-                   [side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : 0.0].max
+                   [side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
-                   0.0
+                   carcass_y0
                  end
 
-        d_left_m   = [d_left_raw - side_y0_m, 10.0].max
-        d_right_m  = [d_right_raw - side_y0_m, 10.0].max
-        d_bottom   = [d_bottom_raw - bot_y0, 10.0].max
-        d_top      = [d_top_raw - top_y0, 10.0].max
+        d_left_m   = [y1_left_raw - side_y0_m, 10.0].max
+        d_right_m  = [y1_right_raw - side_y0_m, 10.0].max
+        d_bottom   = [y1_bottom_raw - bot_y0, 10.0].max
+        d_top      = [y1_top_raw - top_y0, 10.0].max
 
-        inner_back_y   = is_inset_back ? (d - rebate_depth) : d
+        inner_back_y   = is_inset_back ? (carcass_back - rebate_depth) : carcass_back
 
-        # Правило 3 і 4: Внутрішня стійка ставиться завжди на дно і кришку -> заглиблена відносно них на 1 мм,
-        # але не ближче ніж зазор 2.5 мм від фасаду (safe_inner_y)
         horiz_deepest  = [bot_y0, top_y0].max
         main_safe_y    = main_fac_info[:safe_inner_y]
         eff_div_rec    = [horiz_deepest + div_step, main_safe_y].max
@@ -887,13 +880,14 @@ module YoProstirTools
         main_sections = []
         if div_main > 0
           inner_w = w - 2.0 * t
-          sections = div_main + 1
+          sec_widths = calculate_shelf_gaps(inner_w, div_main, t, @params[:div_main_widths])
           div_z0 = carcass_z0 + t
           div_h  = [h - 2.0 * t, 1.0].max
           cur_sx = cx0 + t
 
           (1..div_main).each do |idx|
-            div_x = cx0 + t + idx * (inner_w - div_main * t) / sections.to_f + (idx - 1) * t
+            sw = sec_widths[idx - 1]
+            div_x = cur_sx + sw
             main_sections << [cur_sx, div_x]
             cur_sx = div_x + t
             label = div_main == 1 ? 'Стійка внутрішня' : "Стійка внутрішня #{idx}"
@@ -904,7 +898,6 @@ module YoProstirTools
           main_sections << [cx0 + t, cx0 + w - t]
         end
 
-        # Правило 5: Найбільш заглиблений опорний елемент корпусу для полиць та внутрішніх модулів
         deepest_for_main_shelves = [horiz_deepest, main_safe_y]
         deepest_for_main_shelves << eff_div_rec if div_main > 0
         main_shelves_ref_y = deepest_for_main_shelves.max
@@ -931,7 +924,7 @@ module YoProstirTools
           if plinth_mode == 'under'
             pl_x = cx0
             pl_w = w
-            pl_y = plinth_rec
+            pl_y = carcass_y0 + plinth_rec
           else
             pl_x = cx0 + t
             pl_w = w - 2.0 * t
@@ -946,8 +939,7 @@ module YoProstirTools
           hdf_z = carcass_z0 + gap
           hdf_w = w - 2.0 * gap
           hdf_h = h - 2.0 * gap
-          hdf_y = d
-          back_plane_y = d + th
+          hdf_y = carcass_back
         else
           x_left  = @params[:rebate_left]   ? (cx0 + t - rebate_in)             : (cx0 + gap)
           x_right = @params[:rebate_right]  ? (cx0 + w - t + rebate_in)         : (cx0 + w - gap)
@@ -958,12 +950,11 @@ module YoProstirTools
           hdf_z = z_bot
           hdf_w = [x_right - x_left, 1.0].max
           hdf_h = [z_top - z_bot, 1.0].max
-          hdf_y = d - rebate_depth
-          back_plane_y = d
+          hdf_y = carcass_back - rebate_depth
         end
         parts << { name: 'Задня стінка (ХДФ)', role: :hdf, group: :main, x: hdf_x.mm, y: hdf_y.mm, z: hdf_z.mm, dx: hdf_w.mm, dy: th.mm, dz: hdf_h.mm }
 
-        parts.concat(build_facades_for_zone(@params[:facades_main], cx0, w, 0.0, carcass_z1, t, :facades, '', carcass_z0 + t, main_fac_info[:fy0]))
+        parts.concat(build_facades_for_zone(fmain_cfg, cx0, w, 0.0, carcass_z1, t, :facades, '', carcass_z0 + t, main_fac_info[:fy0]))
 
         # --- АНТРЕСОЛЬ ---
         if ent_on && ent_h > 0
@@ -971,24 +962,24 @@ module YoProstirTools
           ent_z1 = total_h
           ent_safe_y = ent_fac_info[:safe_inner_y]
 
-          ent_side_y0 = (!ent_bot_inset || !ent_top_inset) ? step_mm : 0.0
+          ent_side_y0 = carcass_y0 + ((!ent_bot_inset || !ent_top_inset) ? step_mm : 0.0)
 
           ent_bot_y0 = if ent_bot_inset
-                         [ent_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : 0.0].max
+                         [ent_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
                        else
-                         0.0
+                         carcass_y0
                        end
 
           ent_top_y0 = if ent_top_inset
-                         [ent_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : 0.0].max
+                         [ent_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
                        else
-                         0.0
+                         carcass_y0
                        end
 
-          ent_d_left   = [d_left_raw - ent_side_y0, 10.0].max
-          ent_d_right  = [d_right_raw - ent_side_y0, 10.0].max
-          ent_d_bottom = [d_bottom_raw - ent_bot_y0, 10.0].max
-          ent_d_top    = [d_top_raw - ent_top_y0, 10.0].max
+          ent_d_left   = [y1_left_raw - ent_side_y0, 10.0].max
+          ent_d_right  = [y1_right_raw - ent_side_y0, 10.0].max
+          ent_d_bottom = [y1_bottom_raw - ent_bot_y0, 10.0].max
+          ent_d_top    = [y1_top_raw - ent_top_y0, 10.0].max
 
           ent_side_z0 = ent_z0 + (ent_bot_inset ? 0.0 : t)
           ent_side_z1 = ent_z1 - (ent_top_inset ? 0.0 : t)
@@ -1012,13 +1003,14 @@ module YoProstirTools
           ent_sections = []
           if div_ent > 0
             inner_w = w - 2.0 * t
-            sections = div_ent + 1
+            ent_sec_widths = calculate_shelf_gaps(inner_w, div_ent, t, @params[:div_ent_widths])
             ediv_z0 = ent_z0 + t
             ediv_h  = [ent_h - 2.0 * t, 1.0].max
             cur_sx = cx0 + t
 
             (1..div_ent).each do |idx|
-              ediv_x = cx0 + t + idx * (inner_w - div_ent * t) / sections.to_f + (idx - 1) * t
+              sw = ent_sec_widths[idx - 1]
+              ediv_x = cur_sx + sw
               ent_sections << [cur_sx, ediv_x]
               cur_sx = ediv_x + t
               label = div_ent == 1 ? 'Стійка внутрішня (антресоль)' : "Стійка внутрішня #{idx} (антресоль)"
@@ -1040,7 +1032,7 @@ module YoProstirTools
             ehdf_z = ent_z0 + gap
             ehdf_w = w - 2.0 * gap
             ehdf_h = ent_h - 2.0 * gap
-            ehdf_y = d
+            ehdf_y = carcass_back
           else
             ex_left  = @params[:rebate_left]   ? (cx0 + t - rebate_in)         : (cx0 + gap)
             ex_right = @params[:rebate_right]  ? (cx0 + w - t + rebate_in)     : (cx0 + w - gap)
@@ -1051,27 +1043,27 @@ module YoProstirTools
             ehdf_z = ez_bot
             ehdf_w = [ex_right - ex_left, 1.0].max
             ehdf_h = [ez_top - ez_bot, 1.0].max
-            ehdf_y = d - rebate_depth
+            ehdf_y = carcass_back - rebate_depth
           end
           parts << { name: 'Задня стінка антресолі (ХДФ)', role: :hdf, group: :entresol, x: ehdf_x.mm, y: ehdf_y.mm, z: ehdf_z.mm, dx: ehdf_w.mm, dy: th.mm, dz: ehdf_h.mm }
 
-          parts.concat(build_facades_for_zone(@params[:facades_ent], cx0, w, ent_z0, ent_h, t, :facades, 'Антр. ', nil, ent_fac_info[:fy0]))
+          parts.concat(build_facades_for_zone(fent_cfg, cx0, w, ent_z0, ent_h, t, :facades, 'Антр. ', nil, ent_fac_info[:fy0]))
         end
 
-        # --- ДЕКОРАТИВНІ ПАНЕЛІ / ФАЛЬШ-ДОБОРИ (ПРАВИЛО 2 І 4: ВИЛІТ ВПЕРЕД НА ТОВЩИНУ ФАСАДУ + 2.5 ММ) ---
+        # --- ДЕКОРАТИВНІ ПАНЕЛІ / ФАЛЬШ-ДОБОРИ ---
         if sides_allowed
-          deco_y0 = -front_overhang
+          filler_d = [@params[:filler_w].to_f, total_d].min
 
           if @params[:side_left] == 'deco'
-            parts << { name: 'Декоративна панель ліва', role: :deco, group: :main, x: 0.mm, y: deco_y0.mm, z: 0.mm, dx: t.mm, dy: (back_plane_y - deco_y0).mm, dz: total_h.mm }
+            parts << { name: 'Декоративна панель ліва', role: :deco, group: :main, x: 0.mm, y: 0.mm, z: 0.mm, dx: t.mm, dy: total_d.mm, dz: total_h.mm }
           elsif @params[:side_left] == 'filler'
-            parts << { name: 'Фальш-добір лівий', role: :filler, group: :main, x: 0.mm, y: deco_y0.mm, z: 0.mm, dx: t.mm, dy: @params[:filler_w].to_f.mm, dz: total_h.mm }
+            parts << { name: 'Фальш-добір лівий', role: :filler, group: :main, x: 0.mm, y: 0.mm, z: 0.mm, dx: t.mm, dy: filler_d.mm, dz: total_h.mm }
           end
 
           if @params[:side_right] == 'deco'
-            parts << { name: 'Декоративна панель права', role: :deco, group: :main, x: (total_w - t).mm, y: deco_y0.mm, z: 0.mm, dx: t.mm, dy: (back_plane_y - deco_y0).mm, dz: total_h.mm }
+            parts << { name: 'Декоративна панель права', role: :deco, group: :main, x: (total_w - t).mm, y: 0.mm, z: 0.mm, dx: t.mm, dy: total_d.mm, dz: total_h.mm }
           elsif @params[:side_right] == 'filler'
-            parts << { name: 'Фальш-добір правий', role: :filler, group: :main, x: (total_w - t).mm, y: deco_y0.mm, z: 0.mm, dx: t.mm, dy: @params[:filler_w].to_f.mm, dz: total_h.mm }
+            parts << { name: 'Фальш-добір правий', role: :filler, group: :main, x: (total_w - t).mm, y: 0.mm, z: 0.mm, dx: t.mm, dy: filler_d.mm, dz: total_h.mm }
           end
         end
 
@@ -1079,70 +1071,40 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 6. ПОБУДОВА 3D-ГЕОМЕТРІЇ В МОДЕЛІ
+      # 6. ПОБУДОВА 3D-ГЕОМЕТРІЇ ОКРЕМИМИ ГРУПАМИ З ПРЕФІКСОМ МОДУЛЯ
       # -----------------------------------------------------------------------
+      def format_module_prefix(raw_name)
+        base = raw_name.to_s.strip
+        base = '001Шафа' if base.empty?
+        base.end_with?('/') ? base : "#{base}/"
+      end
+
       def build_geometry
         model = Sketchup.active_model
         return unless model
 
-        mod_name = Helpers.resolve_item_name(@params[:name], 'Тумба')
+        prefix = format_module_prefix(@params[:name])
+        clean_title = prefix.chomp('/')
+        created_groups = []
 
-        ok = Helpers.safe_operation(model, "Створити модуль «#{mod_name}»") do
-          root_group = model.active_entities.add_group
-          root_group.name = mod_name
+        ok = Helpers.safe_operation(model, "Створити модуль «#{clean_title}»") do
+          target_entities = model.active_entities
+          tr = current_transform
 
-          parts = compute_parts
-          groups_map = {
-            main: root_group,
-            entresol: nil,
-            drawers: nil,
-            shelves: nil,
-            facades: nil
-          }
-
-          group_titles = {
-            entresol: 'Антресоль',
-            drawers: 'Внутрішні шухляди',
-            shelves: 'Полиці',
-            facades: 'Фасади'
-          }
-
-          parts.each do |part|
-            gtag = part[:group] || :main
-            gtag_str = gtag.to_s
-
-            target_parent = if gtag == :main
-                              root_group
-                            elsif gtag_str.start_with?('drawer_')
-                              drawers_root = groups_map[:drawers] ||= begin
-                                sub = root_group.entities.add_group
-                                sub.name = group_titles[:drawers]
-                                sub
-                              end
-                              groups_map[gtag] ||= begin
-                                d_idx = gtag_str.split('_').last
-                                d_sub = drawers_root.entities.add_group
-                                d_sub.name = "Шухляда #{d_idx}"
-                                d_sub
-                              end
-                            else
-                              groups_map[gtag] ||= begin
-                                sub = root_group.entities.add_group
-                                sub.name = group_titles[gtag] || gtag_str
-                                sub
-                              end
-                            end
-
-            grp = target_parent.entities.add_group
-            grp.name = part[:name]
+          compute_parts.each do |part|
+            grp = target_entities.add_group
+            grp.name = "#{prefix}#{part[:name]}"
             create_box(grp.entities, part[:x], part[:y], part[:z], part[:dx], part[:dy], part[:dz])
+            grp.transform!(tr)
+            created_groups << grp
           end
 
-          root_group.transform!(current_transform)
           true
         end
 
         if ok
+          model.selection.clear
+          model.selection.add(created_groups) unless created_groups.empty?
           @placed = false
           Sketchup.active_model.active_view&.invalidate
         end
@@ -1159,17 +1121,17 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 7. HTML-ІНТЕРФЕЙС ДІАЛОГУ
+      # 7. HTML-ІНТЕРФЕЙС ДІАЛОГУ (ВЕРХНІ ВКЛАДКИ + ПАНЕЛЬ НАЛАШТУВАНЬ)
       # -----------------------------------------------------------------------
       def open_dialog
         close_dialog
         @dialog = UI::HtmlDialog.new(
           dialog_title: 'Конструктор тумб та шаф',
           preferences_key: 'YoProstirCabinetBuilderDialog',
-          scrollable: true,
+          scrollable: false,
           resizable: true,
-          width: 495,
-          height: 860,
+          width: 720,
+          height: 560,
           left: 70,
           top: 50,
           style: UI::HtmlDialog::STYLE_DIALOG
@@ -1181,32 +1143,34 @@ module YoProstirTools
         @dialog.add_action_callback('update_params') do |_ctx, json_str|
           begin
             data = JSON.parse(json_str)
-            @params[:name]          = data['name'].to_s
-            @params[:w]             = Helpers.parse_float(data['w'])
-            @params[:h]             = Helpers.parse_float(data['h'])
-            @params[:d]             = Helpers.parse_float(data['d'])
-            @params[:thickness]     = Helpers.parse_float(data['thickness'])
-            @params[:hdf_thick]     = Helpers.parse_float(data['hdf_thick'])
-            @params[:inset_step_on] = !!data['inset_step_on']
-            @params[:bottom_type]   = data['bottom_type']
-            @params[:top_type]      = data['top_type']
-            @params[:back_type]     = data['back_type']
-            @params[:rebate_left]   = !!data['rebate_left']
-            @params[:rebate_right]  = !!data['rebate_right']
-            @params[:rebate_top]    = !!data['rebate_top']
-            @params[:rebate_bottom] = !!data['rebate_bottom']
-            @params[:side_left]     = data['side_left']
-            @params[:side_right]    = data['side_right']
-            @params[:filler_w]      = Helpers.parse_float(data['filler_w'])
-            @params[:plinth_on]     = !!data['plinth_on']
-            @params[:plinth_h]      = Helpers.parse_float(data['plinth_h'])
-            @params[:plinth_mode]   = data['plinth_mode']
-            @params[:plinth_recess] = Helpers.parse_float(data['plinth_recess'])
-            @params[:entresol_on]   = !!data['entresol_on']
-            @params[:entresol_h]    = Helpers.parse_float(data['entresol_h'])
-            @params[:div_main]      = Helpers.parse_int(data['div_main'])
-            @params[:div_entresol]  = Helpers.parse_int(data['div_entresol'])
-            @params[:div_recess]    = Helpers.parse_float(data['div_recess'])
+            @params[:name]            = data['name'].to_s
+            @params[:w]               = Helpers.parse_float(data['w'])
+            @params[:h]               = Helpers.parse_float(data['h'])
+            @params[:d]               = Helpers.parse_float(data['d'])
+            @params[:thickness]       = Helpers.parse_float(data['thickness'])
+            @params[:hdf_thick]       = Helpers.parse_float(data['hdf_thick'])
+            @params[:inset_step_on]   = !!data['inset_step_on']
+            @params[:bottom_type]     = data['bottom_type']
+            @params[:top_type]        = data['top_type']
+            @params[:back_type]       = data['back_type']
+            @params[:rebate_left]     = !!data['rebate_left']
+            @params[:rebate_right]    = !!data['rebate_right']
+            @params[:rebate_top]      = !!data['rebate_top']
+            @params[:rebate_bottom]   = !!data['rebate_bottom']
+            @params[:side_left]       = data['side_left']
+            @params[:side_right]      = data['side_right']
+            @params[:filler_w]        = Helpers.parse_float(data['filler_w'])
+            @params[:plinth_on]       = !!data['plinth_on']
+            @params[:plinth_h]        = Helpers.parse_float(data['plinth_h'])
+            @params[:plinth_mode]     = data['plinth_mode']
+            @params[:plinth_recess]   = Helpers.parse_float(data['plinth_recess'])
+            @params[:entresol_on]     = !!data['entresol_on']
+            @params[:entresol_h]      = Helpers.parse_float(data['entresol_h'])
+            @params[:div_main]        = Helpers.parse_int(data['div_main'])
+            @params[:div_entresol]    = Helpers.parse_int(data['div_entresol'])
+            @params[:div_main_widths] = Array.new(3) { |i| Array(data['div_main_widths'])[i].to_s }
+            @params[:div_ent_widths]  = Array.new(3) { |i| Array(data['div_ent_widths'])[i].to_s }
+            @params[:div_recess]      = Helpers.parse_float(data['div_recess'])
 
             @params[:drawer_mod]    = parse_drawer_mod_cfg(data['drawer_mod'])
             @params[:shelves_main]  = parse_shelf_zone_cfg(data['shelves_main'])
@@ -1339,10 +1303,56 @@ module YoProstirTools
           <meta charset="UTF-8">
           <style>
             * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-            body { margin: 0; padding: 12px; background: #f3f4f6; color: #111827; font-size: 13px; }
-            .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 11px 12px; margin-bottom: 9px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03); }
-            .card-title { font-weight: 700; font-size: 11px; text-transform: uppercase; color: #5c6773; margin-bottom: 8px; letter-spacing: 0.4px; }
-            .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; gap: 8px; }
+            html, body { height: 100%; margin: 0; padding: 0; background: #f3f4f6; color: #111827; font-size: 13px; overflow: hidden; }
+            .app-shell { display: flex; flex-direction: column; height: 100%; padding: 10px 12px; gap: 8px; }
+
+            /* Верхня панель: назва корпусу + габарит */
+            .top-header {
+              background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
+              padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+              box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03); flex-shrink: 0;
+            }
+            .name-group { display: flex; align-items: center; gap: 8px; flex: 1; }
+            .name-group label { font-weight: 700; font-size: 12px; color: #374151; white-space: nowrap; flex: none; }
+            .name-group input[type="text"] { width: 100%; max-width: 240px; text-align: left; font-weight: 600; }
+            .info-bar { font-size: 11.5px; color: #4b5563; font-weight: 500; text-align: right; white-space: nowrap; }
+
+            /* Панель 8 вкладок в один ряд */
+            .nav-tabs {
+              display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; flex-shrink: 0;
+            }
+            .nav-tab {
+              position: relative; display: flex; align-items: center; justify-content: center; gap: 4px;
+              padding: 7px 4px; border: 1px solid #d1d5db; border-radius: 6px;
+              background: #fff; color: #374151; font-size: 11px; font-weight: 600;
+              cursor: pointer; user-select: none; text-align: center; line-height: 1.15;
+              transition: background 0.12s, border-color 0.12s, color 0.12s;
+            }
+            .nav-tab:hover { background: #f8fafc; border-color: #9ca3af; }
+            .nav-tab.active {
+              background: #2563eb; border-color: #2563eb; color: #fff;
+              box-shadow: 0 1px 3px rgba(37, 99, 235, 0.25);
+            }
+            .tab-dot {
+              width: 6px; height: 6px; border-radius: 50%; background: #22c55e;
+              display: none; flex-shrink: 0;
+            }
+            .nav-tab.has-active .tab-dot { display: inline-block; }
+            .nav-tab.active.has-active .tab-dot { background: #86efac; }
+
+            /* Робоча область налаштувань */
+            .workspace {
+              flex: 1; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
+              padding: 12px 14px; overflow-y: auto; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            }
+            .tab-pane { display: none; }
+            .tab-pane.active { display: block; }
+            .pane-title {
+              font-weight: 700; font-size: 11px; text-transform: uppercase; color: #64748b;
+              margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #f1f5f9; letter-spacing: 0.4px;
+            }
+
+            .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 10px; }
             .row:last-child { margin-bottom: 0; }
             label { color: #2c353f; font-weight: 500; flex: 1; }
             input[type="text"], input[type="number"], select {
@@ -1353,40 +1363,29 @@ module YoProstirTools
             select { text-align: left; }
             input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
             input:disabled { background: #f1f5f9; color: #94a3b8; }
-            .presets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -3px; margin-bottom: 7px; justify-content: flex-end; }
+
+            .presets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -4px; margin-bottom: 8px; justify-content: flex-end; }
             .preset-btn {
-              padding: 2px 6px; font-size: 11px; border: 1px solid #d0d7de; border-radius: 4px;
+              padding: 2px 7px; font-size: 11px; border: 1px solid #d0d7de; border-radius: 4px;
               background: #f8fafc; cursor: pointer; color: #334155;
             }
             .preset-btn:hover { background: #e2e8f0; }
+
             .seg { display: flex; border: 1px solid #d1d5db; border-radius: 6px; overflow: hidden; }
             .seg button {
-              flex: 1; padding: 5px 7px; border: none; background: #fff; cursor: pointer;
+              flex: 1; padding: 5px 9px; border: none; background: #fff; cursor: pointer;
               font-size: 11.5px; color: #334155; border-right: 1px solid #d1d5db; transition: 0.15s; white-space: nowrap;
             }
             .seg button:last-child { border-right: none; }
             .seg button.active { background: #dbeafe; color: #1e40af; font-weight: 600; }
             .seg button:disabled { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
+
             .rebate-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px; padding: 8px; background: #f8fafc; border-radius: 6px; border: 1px solid #e2e8f0; }
             .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
             .hidden { display: none !important; }
-            .info-bar { font-size: 11px; color: #64748b; margin-top: 3px; text-align: right; }
-            .warn-bar { font-size: 11px; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; border-radius: 5px; padding: 5px 8px; margin-top: 6px; }
+            .warn-bar { font-size: 11px; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; border-radius: 5px; padding: 6px 9px; margin-top: 6px; }
             .calc-box { font-size: 11.5px; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 7px 9px; margin-top: 8px; line-height: 1.45; }
-
-            .acc-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 9px; overflow: hidden; }
-            .acc-header {
-              display: flex; align-items: center; justify-content: space-between;
-              padding: 10px 12px; background: #f8fafc; cursor: pointer; user-select: none;
-              border-bottom: 1px solid transparent;
-            }
-            .acc-header:hover { background: #f1f5f9; }
-            .acc-card.open .acc-header { border-bottom-color: #e5e7eb; }
-            .acc-title { font-weight: 700; font-size: 11.5px; text-transform: uppercase; color: #334155; letter-spacing: 0.3px; }
-            .acc-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: #e2e8f0; color: #475569; }
-            .acc-badge.on { background: #dcfce7; color: #166534; }
-            .acc-body { padding: 11px 12px; display: none; }
-            .acc-card.open .acc-body { display: block; }
+            .section-divider { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eef2f6; }
 
             .zone-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
             .zone-tab {
@@ -1402,13 +1401,13 @@ module YoProstirTools
             }
             .sec-tab.active { background: #dbeafe; color: #1e40af; border-color: #2563eb; }
 
-            .sub-panel { padding: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-top: 7px; }
-            .sub-title { font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px; }
+            .sub-panel { padding: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-top: 7px; margin-bottom: 8px; }
+            .sub-title { font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
             .gap-row { display: grid; grid-template-columns: 95px 1fr 68px; gap: 6px; align-items: center; margin-bottom: 5px; }
             .gap-row input { width: 100%; }
             .gap-badge { font-size: 11px; font-weight: 600; color: #1d4ed8; text-align: right; }
 
-            .fac-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 7px; }
+            .fac-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 7px; }
             .fac-field label { display: block; font-size: 11px; color: #475569; margin-bottom: 3px; }
             .fac-field-row { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
             .fac-field-row input { flex: 1; min-width: 48px; }
@@ -1416,9 +1415,10 @@ module YoProstirTools
             .fac-item-row input { width: 100%; }
             .err-msg { color: #dc2626; font-size: 11px; font-weight: 600; margin-top: 4px; }
 
-            .footer { display: flex; gap: 8px; margin-top: 10px; position: sticky; bottom: 0; background: #f3f4f6; padding: 6px 0; z-index: 10; }
+            /* Нижня панель кнопок */
+            .footer { display: flex; gap: 8px; flex-shrink: 0; }
             .btn-sec {
-              padding: 9px 12px; border: 1px solid #d1d5db; border-radius: 6px;
+              padding: 9px 14px; border: 1px solid #d1d5db; border-radius: 6px;
               background: #fff; cursor: pointer; font-weight: 600; color: #334155;
             }
             .btn-sec:hover { background: #f1f5f9; }
@@ -1430,267 +1430,286 @@ module YoProstirTools
           </style>
           </head>
           <body>
+            <div class="app-shell">
 
-            <!-- 1. ОСНОВНІ ГАБАРИТИ -->
-            <div class="card">
-              <div class="card-title">Основні габарити (мм • макс. деталь #{MAX_PART_LEN.to_i} мм)</div>
-              <div class="row">
-                <label>Назва модуля</label>
-                <input type="text" id="name" value="Тумба" style="width:220px;" oninput="sync()">
-              </div>
-              <div class="row">
-                <label>Ширина (Ш)</label>
-                <input type="number" id="w" value="1000" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
-              </div>
-              <div class="presets">
-                <button class="preset-btn" onclick="setVal('w', 400)">400</button>
-                <button class="preset-btn" onclick="setVal('w', 450)">450</button>
-                <button class="preset-btn" onclick="setVal('w', 600)">600</button>
-                <button class="preset-btn" onclick="setVal('w', 800)">800</button>
-                <button class="preset-btn" onclick="setVal('w', 1000)">1000</button>
-                <button class="preset-btn" onclick="setVal('w', 1200)">1200</button>
-              </div>
-              <div class="row">
-                <label>Висота корпусу (В)</label>
-                <input type="number" id="h" value="2100" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
-              </div>
-              <div class="presets">
-                <button class="preset-btn" onclick="setVal('h', 720)">720</button>
-                <button class="preset-btn" onclick="setVal('h', 820)">820</button>
-                <button class="preset-btn" onclick="setVal('h', 900)">900</button>
-                <button class="preset-btn" onclick="setVal('h', 2100)">2100</button>
-                <button class="preset-btn" onclick="setVal('h', 2400)">2400</button>
-                <button class="preset-btn" onclick="setVal('h', 2760)">2760</button>
-              </div>
-              <div class="row">
-                <label>Глибина корпусу (Г)</label>
-                <input type="number" id="d" value="576" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
-              </div>
-              <div class="presets">
-                <button class="preset-btn" onclick="setVal('d', 300)">300</button>
-                <button class="preset-btn" onclick="setVal('d', 450)">450</button>
-                <button class="preset-btn" onclick="setVal('d', 560)">560</button>
-                <button class="preset-btn" onclick="setVal('d', 576)">576</button>
-              </div>
-              <div class="info-bar" id="total_info">Габарит: 1000 × 2100 × 579 мм</div>
-              <div class="row" style="margin-top:7px;">
-                <label>Товщина ДСП / ХДФ</label>
-                <div style="display:flex; gap:6px;">
-                  <input type="number" id="thickness" value="18" step="0.5" style="width:62px;" oninput="onDimChange()">
-                  <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="sync()">
+              <!-- ШАПКА: НАЗВА КОРПУСУ ТА ПІДСУМКОВИЙ ГАБАРИТ -->
+              <div class="top-header">
+                <div class="name-group">
+                  <label for="name">Префікс модуля:</label>
+                  <input type="text" id="name" value="001Шафа/" placeholder="Напр. 001Шафа/" oninput="sync()">
                 </div>
+                <div class="info-bar" id="total_info">Габарит: 1000 × 2100 × 600 мм</div>
               </div>
-              <div class="row" style="margin-top:7px; padding-top:7px; border-top:1px solid #eef2f6;">
-                <label class="chk">
-                  <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
-                  <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
-                </label>
-              </div>
-            </div>
 
-            <!-- 2. КОНСТРУКТИВ КОРПУСУ -->
-            <div class="card">
-              <div class="card-title">Конструктив корпусу</div>
-              <div class="row">
-                <label>Дно</label>
-                <div class="seg" id="seg_bottom_type">
-                  <button class="active" data-val="inset" onclick="setSeg('bottom_type', 'inset', this)">Вкладне</button>
-                  <button data-val="overlay" onclick="setSeg('bottom_type', 'overlay', this)">Накладне</button>
+              <!-- ПАНЕЛЬ НАВІГАЦІЇ (8 ВКЛАДОК В ОДИН РЯД) -->
+              <div class="nav-tabs" id="nav_tabs">
+                <div class="nav-tab active" data-tab="dims" onclick="switchMainTab('dims', this)">
+                  <span>Габарити</span>
                 </div>
-              </div>
-              <div class="row">
-                <label>Кришка</label>
-                <div class="seg" id="seg_top_type">
-                  <button class="active" data-val="inset" onclick="setSeg('top_type', 'inset', this)">Вкладна</button>
-                  <button data-val="overlay" onclick="setSeg('top_type', 'overlay', this)">Накладна</button>
+                <div class="nav-tab" id="tab_carcass" data-tab="carcass" onclick="switchMainTab('carcass', this)">
+                  <span class="tab-dot"></span><span>Конструкція</span>
                 </div>
-              </div>
-              <div id="horiz_lock_note" class="warn-bar hidden" style="margin-top:4px; margin-bottom:6px;">
-                Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки фасад вкладений між стійками з накладанням на них.
-              </div>
-              <div class="row">
-                <label>Задня стінка (ХДФ)</label>
-                <div class="seg">
-                  <button class="active" onclick="setSeg('back_type', 'overlay', this)">Накладна</button>
-                  <button onclick="setSeg('back_type', 'inset', this)">Вкладна (чверть)</button>
+                <div class="nav-tab" id="tab_entresol" data-tab="entresol" onclick="switchMainTab('entresol', this)">
+                  <span class="tab-dot"></span><span>Антресоль</span>
+                </div>
+                <div class="nav-tab" id="tab_dividers" data-tab="dividers" onclick="switchMainTab('dividers', this)">
+                  <span class="tab-dot"></span><span>Вн. стійки</span>
+                </div>
+                <div class="nav-tab" id="tab_sides" data-tab="sides" onclick="switchMainTab('sides', this)">
+                  <span class="tab-dot"></span><span>Декор / Фальш</span>
+                </div>
+                <div class="nav-tab" id="tab_drawers" data-tab="drawers" onclick="switchMainTab('drawers', this)">
+                  <span class="tab-dot"></span><span>Вн. шухляди</span>
+                </div>
+                <div class="nav-tab" id="tab_shelves" data-tab="shelves" onclick="switchMainTab('shelves', this)">
+                  <span class="tab-dot"></span><span>Полиці</span>
+                </div>
+                <div class="nav-tab" id="tab_facades" data-tab="facades" onclick="switchMainTab('facades', this)">
+                  <span class="tab-dot"></span><span>Фасади</span>
                 </div>
               </div>
 
-              <div id="rebate_box" class="hidden">
-                <div style="font-size:11px; color:#475569; margin-top:6px;">Сторони в чверть (3.2 мм; без галочки — деталь коротша на 3.2 мм):</div>
-                <div class="rebate-grid">
-                  <label class="chk"><input type="checkbox" id="rebate_left" checked onchange="sync()"> Ліва стійка</label>
-                  <label class="chk"><input type="checkbox" id="rebate_right" checked onchange="sync()"> Права стійка</label>
-                  <label class="chk"><input type="checkbox" id="rebate_top" checked onchange="sync()"> Кришка</label>
-                  <label class="chk"><input type="checkbox" id="rebate_bottom" checked onchange="sync()"> Дно</label>
-                </div>
-              </div>
-            </div>
+              <!-- РОБОЧА ОБЛАСТЬ НАЛАШТУВАНЬ -->
+              <div class="workspace">
 
-            <!-- 3. ЗГОРНУТЕ ВІКНО: АНТРЕСОЛЬ ТА ВНУТРІШНІ СТІЙКИ -->
-            <div class="acc-card" id="acc_entresol">
-              <div class="acc-header" onclick="toggleAcc('acc_entresol')">
-                <span class="acc-title" id="acc_entresol_arrow">▸ Антресоль та стійки</span>
-                <span class="acc-badge" id="acc_entresol_badge">Вимкнено</span>
-              </div>
-              <div class="acc-body">
-                <div class="row">
-                  <label>Антресоль зверху</label>
-                  <div class="seg">
-                    <button class="active" onclick="setToggle('entresol_on', false, 'entresol_box', this)">Без антресолі</button>
-                    <button onclick="setToggle('entresol_on', true, 'entresol_box', this)">З антресоллю</button>
-                  </div>
-                </div>
-                <div id="entresol_box" class="hidden">
-                  <div class="row" style="margin-top:6px;">
-                    <label>Висота антресолі (мм)</label>
-                    <input type="number" id="entresol_h" value="500" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
+                <!-- 1. ВКЛАДКА: ГАБАРИТИ -->
+                <div class="tab-pane active" id="pane_dims">
+                  <div class="pane-title">Габаритні розміри виробу та матеріал (макс. деталь #{MAX_PART_LEN.to_i} мм)</div>
+                  <div class="row">
+                    <label>Ширина виробу (Ш)</label>
+                    <input type="number" id="w" value="1000" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
                   </div>
                   <div class="presets">
-                    <button class="preset-btn" onclick="setVal('entresol_h', 350)">350</button>
-                    <button class="preset-btn" onclick="setVal('entresol_h', 400)">400</button>
-                    <button class="preset-btn" onclick="setVal('entresol_h', 500)">500</button>
-                    <button class="preset-btn" onclick="setVal('entresol_h', 600)">600</button>
+                    <button class="preset-btn" onclick="setVal('w', 400)">400</button>
+                    <button class="preset-btn" onclick="setVal('w', 450)">450</button>
+                    <button class="preset-btn" onclick="setVal('w', 600)">600</button>
+                    <button class="preset-btn" onclick="setVal('w', 800)">800</button>
+                    <button class="preset-btn" onclick="setVal('w', 1000)">1000</button>
+                    <button class="preset-btn" onclick="setVal('w', 1200)">1200</button>
+                  </div>
+
+                  <div class="row">
+                    <label>Висота основного корпусу (В)</label>
+                    <input type="number" id="h" value="2100" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
+                  </div>
+                  <div class="presets">
+                    <button class="preset-btn" onclick="setVal('h', 720)">720</button>
+                    <button class="preset-btn" onclick="setVal('h', 820)">820</button>
+                    <button class="preset-btn" onclick="setVal('h', 900)">900</button>
+                    <button class="preset-btn" onclick="setVal('h', 2100)">2100</button>
+                    <button class="preset-btn" onclick="setVal('h', 2400)">2400</button>
+                    <button class="preset-btn" onclick="setVal('h', 2760)">2760</button>
+                  </div>
+
+                  <div class="row">
+                    <label>Глибина виробу (Г)</label>
+                    <input type="number" id="d" value="600" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
+                  </div>
+                  <div class="presets">
+                    <button class="preset-btn" onclick="setVal('d', 300)">300</button>
+                    <button class="preset-btn" onclick="setVal('d', 450)">450</button>
+                    <button class="preset-btn" onclick="setVal('d', 560)">560</button>
+                    <button class="preset-btn" onclick="setVal('d', 600)">600</button>
+                  </div>
+
+                  <div class="row section-divider">
+                    <label>Товщина ДСП / ХДФ (мм)</label>
+                    <div style="display:flex; gap:6px;">
+                      <input type="number" id="thickness" value="18" step="0.5" style="width:62px;" oninput="onDimChange()">
+                      <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="sync()">
+                    </div>
+                  </div>
+                  <div class="row" style="margin-top:8px;">
+                    <label class="chk">
+                      <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
+                      <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
+                    </label>
                   </div>
                 </div>
 
-                <div class="row" style="margin-top:8px;">
-                  <label>Внутрішні стійки (шафа)</label>
-                  <div class="seg">
-                    <button class="active" onclick="setSeg('div_main', 0, this)">Без</button>
-                    <button onclick="setSeg('div_main', 1, this)">1 шт</button>
-                    <button onclick="setSeg('div_main', 2, this)">2 шт</button>
-                  </div>
-                </div>
-
-                <div class="row hidden" id="div_entresol_row">
-                  <label>Внутрішні стійки (антресоль)</label>
-                  <div class="seg">
-                    <button class="active" onclick="setSeg('div_entresol', 0, this)">Без</button>
-                    <button onclick="setSeg('div_entresol', 1, this)">1 шт</button>
-                    <button onclick="setSeg('div_entresol', 2, this)">2 шт</button>
-                  </div>
-                </div>
-
-                <div class="row hidden" id="div_recess_row">
-                  <label>Заглиблення стійки від дна/кришки (мм)</label>
-                  <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
-                </div>
-              </div>
-            </div>
-
-            <!-- 4. ЗГОРНУТЕ ВІКНО: БОКОВІ НАКЛАДКИ ТА ЦОКОЛЬ -->
-            <div class="acc-card" id="acc_sides">
-              <div class="acc-header" onclick="toggleAcc('acc_sides')">
-                <span class="acc-title" id="acc_sides_arrow">▸ Боковини та цоколь</span>
-                <span class="acc-badge" id="acc_sides_badge">Вимкнено</span>
-              </div>
-              <div class="acc-body">
-                <div class="row">
-                  <label>Ліва сторона (входить у габарит Ш)</label>
-                  <div class="seg" id="seg_side_left">
-                    <button class="active" data-val="none" onclick="setSeg('side_left', 'none', this)">Без</button>
-                    <button data-val="deco" onclick="setSeg('side_left', 'deco', this)">Декор. панель</button>
-                    <button data-val="filler" onclick="setSeg('side_left', 'filler', this)">Фальш-добір</button>
-                  </div>
-                </div>
-                <div class="row">
-                  <label>Права сторона (входить у габарит Ш)</label>
-                  <div class="seg" id="seg_side_right">
-                    <button class="active" data-val="none" onclick="setSeg('side_right', 'none', this)">Без</button>
-                    <button data-val="deco" onclick="setSeg('side_right', 'deco', this)">Декор. панель</button>
-                    <button data-val="filler" onclick="setSeg('side_right', 'filler', this)">Фальш-добір</button>
-                  </div>
-                </div>
-                <div id="side_limit_warn" class="warn-bar hidden">
-                  Загальна висота перевищує #{MAX_PART_LEN.to_i} мм — суцільна декоративна панель та фальш-добір недоступні (ліміт довжини деталі ДСП).
-                </div>
-                <div class="row hidden" id="filler_row">
-                  <label>Ширина фальш-добору вглиб (мм)</label>
-                  <input type="number" id="filler_w" value="100" step="1" oninput="sync()">
-                </div>
-
-                <div class="row" style="margin-top:8px; padding-top:8px; border-top:1px solid #eef2f6;">
-                  <label>Цоколь</label>
-                  <div class="seg">
-                    <button class="active" onclick="setToggle('plinth_on', false, 'plinth_box', this)">Без цоколя</button>
-                    <button onclick="setToggle('plinth_on', true, 'plinth_box', this)">З цоколем</button>
-                  </div>
-                </div>
-                <div id="plinth_box" class="hidden">
-                  <div class="row" style="margin-top:6px;">
-                    <label>Конструктив</label>
-                    <div class="seg">
-                      <button class="active" onclick="setSeg('plinth_mode', 'under', this)">Шафа на цоколі</button>
-                      <button onclick="setSeg('plinth_mode', 'between', this)">Стійки до підлоги</button>
+                <!-- 2. ВКЛАДКА: КОНСТРУКЦІЯ (ДНО, КРИШКА, ХДФ, ЦОКОЛЬ) -->
+                <div class="tab-pane" id="pane_carcass">
+                  <div class="pane-title">Конструктив корпусу та цоколь</div>
+                  <div class="row">
+                    <label>Дно</label>
+                    <div class="seg" id="seg_bottom_type">
+                      <button class="active" data-val="inset" onclick="setSeg('bottom_type', 'inset', this)">Вкладне</button>
+                      <button data-val="overlay" onclick="setSeg('bottom_type', 'overlay', this)">Накладне</button>
                     </div>
                   </div>
                   <div class="row">
-                    <label>Висота / Заглиблення (мм)</label>
-                    <div style="display:flex; gap:6px;">
-                      <input type="number" id="plinth_h" value="100" step="1" style="width:62px;" title="Висота цоколя" oninput="onDimChange()">
-                      <input type="number" id="plinth_recess" value="2" step="0.5" style="width:52px;" title="Заглиблення спереду" oninput="sync()">
+                    <label>Кришка</label>
+                    <div class="seg" id="seg_top_type">
+                      <button class="active" data-val="inset" onclick="setSeg('top_type', 'inset', this)">Вкладна</button>
+                      <button data-val="overlay" onclick="setSeg('top_type', 'overlay', this)">Накладна</button>
+                    </div>
+                  </div>
+                  <div id="horiz_lock_note" class="warn-bar hidden" style="margin-top:4px; margin-bottom:6px;">
+                    Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки фасад вкладений між стійками з накладанням на них.
+                  </div>
+                  <div class="row">
+                    <label>Задня стінка (ХДФ)</label>
+                    <div class="seg">
+                      <button class="active" onclick="setSeg('back_type', 'overlay', this)">Накладна</button>
+                      <button onclick="setSeg('back_type', 'inset', this)">Вкладна (чверть)</button>
+                    </div>
+                  </div>
+
+                  <div id="rebate_box" class="hidden">
+                    <div style="font-size:11px; color:#475569; margin-top:6px;">Сторони в чверть (3.2 мм; без галочки — деталь коротша на 3.2 мм):</div>
+                    <div class="rebate-grid">
+                      <label class="chk"><input type="checkbox" id="rebate_left" checked onchange="sync()"> Ліва стійка</label>
+                      <label class="chk"><input type="checkbox" id="rebate_right" checked onchange="sync()"> Права стійка</label>
+                      <label class="chk"><input type="checkbox" id="rebate_top" checked onchange="sync()"> Кришка</label>
+                      <label class="chk"><input type="checkbox" id="rebate_bottom" checked onchange="sync()"> Дно</label>
+                    </div>
+                  </div>
+
+                  <div class="row section-divider">
+                    <label>Цоколь</label>
+                    <div class="seg">
+                      <button class="active" onclick="setToggle('plinth_on', false, 'plinth_box', this)">Без цоколя</button>
+                      <button onclick="setToggle('plinth_on', true, 'plinth_box', this)">З цоколем</button>
+                    </div>
+                  </div>
+                  <div id="plinth_box" class="hidden">
+                    <div class="row" style="margin-top:8px;">
+                      <label>Конструктив цоколя</label>
+                      <div class="seg">
+                        <button class="active" onclick="setSeg('plinth_mode', 'under', this)">Шафа на цоколі</button>
+                        <button onclick="setSeg('plinth_mode', 'between', this)">Стійки до підлоги</button>
+                      </div>
+                    </div>
+                    <div class="row">
+                      <label>Висота / Заглиблення спереду (мм)</label>
+                      <div style="display:flex; gap:6px;">
+                        <input type="number" id="plinth_h" value="100" step="1" style="width:62px;" title="Висота цоколя" oninput="onDimChange()">
+                        <input type="number" id="plinth_recess" value="2" step="0.5" style="width:52px;" title="Заглиблення спереду" oninput="sync()">
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <!-- 5. ЗГОРНУТЕ ВІКНО: ВНУТРІШНІ ШУХЛЯДИ (BLUM TANDEM) -->
-            <div class="acc-card" id="acc_drawers">
-              <div class="acc-header" onclick="toggleAcc('acc_drawers')">
-                <span class="acc-title" id="acc_drawers_arrow">▸ Внутрішні шухляди (Tandem)</span>
-                <span class="acc-badge" id="acc_drawers_badge">Вимкнено</span>
-              </div>
-              <div class="acc-body" id="drawer_mod_container"></div>
-            </div>
-
-            <!-- 6. ЗГОРНУТЕ ВІКНО: ПОЛИЦІ -->
-            <div class="acc-card" id="acc_shelves">
-              <div class="acc-header" onclick="toggleAcc('acc_shelves')">
-                <span class="acc-title" id="acc_shelves_arrow">▸ Полиці</span>
-                <span class="acc-badge" id="acc_shelves_badge">Вимкнено</span>
-              </div>
-              <div class="acc-body">
-                <div class="zone-tabs hidden" id="shelf_zone_tabs">
-                  <div class="zone-tab active" onclick="switchShelfZone('main', this)">Основний корпус</div>
-                  <div class="zone-tab" onclick="switchShelfZone('ent', this)">Антресоль</div>
+                <!-- 3. ВКЛАДКА: АНТРЕСОЛЬ -->
+                <div class="tab-pane" id="pane_entresol">
+                  <div class="pane-title">Верхня антресоль</div>
+                  <div class="row">
+                    <label>Антресоль зверху</label>
+                    <div class="seg">
+                      <button class="active" onclick="setToggle('entresol_on', false, 'entresol_box', this)">Без антресолі</button>
+                      <button onclick="setToggle('entresol_on', true, 'entresol_box', this)">З антресоллю</button>
+                    </div>
+                  </div>
+                  <div id="entresol_box" class="hidden">
+                    <div class="row" style="margin-top:8px;">
+                      <label>Висота антресолі (мм)</label>
+                      <input type="number" id="entresol_h" value="500" max="#{MAX_PART_LEN.to_i}" step="1" oninput="onDimChange()">
+                    </div>
+                    <div class="presets">
+                      <button class="preset-btn" onclick="setVal('entresol_h', 350)">350</button>
+                      <button class="preset-btn" onclick="setVal('entresol_h', 400)">400</button>
+                      <button class="preset-btn" onclick="setVal('entresol_h', 500)">500</button>
+                      <button class="preset-btn" onclick="setVal('entresol_h', 600)">600</button>
+                    </div>
+                  </div>
                 </div>
-                <div id="shelf_zone_container"></div>
-              </div>
-            </div>
 
-            <!-- 7. ЗГОРНУТЕ ВІКНО: ФАСАДИ -->
-            <div class="acc-card" id="acc_facades">
-              <div class="acc-header" onclick="toggleAcc('acc_facades')">
-                <span class="acc-title" id="acc_facades_arrow">▸ Фасади</span>
-                <span class="acc-badge" id="acc_facades_badge">Вимкнено</span>
-              </div>
-              <div class="acc-body">
-                <div class="zone-tabs hidden" id="facade_zone_tabs">
-                  <div class="zone-tab active" onclick="switchFacadeZone('main', this)">Основний корпус</div>
-                  <div class="zone-tab" onclick="switchFacadeZone('ent', this)">Антресоль</div>
+                <!-- 4. ВКЛАДКА: ВНУТРІШНІ СТІЙКИ ТА НЕСИМЕТРИЧНІ СЕКЦІЇ -->
+                <div class="tab-pane" id="pane_dividers">
+                  <div class="pane-title">Внутрішні вертикальні перегородки та ширина секцій</div>
+                  <div class="row">
+                    <label>Внутрішні стійки (основна шафа)</label>
+                    <div class="seg">
+                      <button class="active" onclick="setSeg('div_main', 0, this)">Без</button>
+                      <button onclick="setSeg('div_main', 1, this)">1 шт</button>
+                      <button onclick="setSeg('div_main', 2, this)">2 шт</button>
+                    </div>
+                  </div>
+                  <div id="div_main_secs_container"></div>
+
+                  <div class="row hidden section-divider" id="div_entresol_row">
+                    <label>Внутрішні стійки (антресоль)</label>
+                    <div class="seg">
+                      <button class="active" onclick="setSeg('div_entresol', 0, this)">Без</button>
+                      <button onclick="setSeg('div_entresol', 1, this)">1 шт</button>
+                      <button onclick="setSeg('div_entresol', 2, this)">2 шт</button>
+                    </div>
+                  </div>
+                  <div id="div_ent_secs_container"></div>
+
+                  <div class="row hidden section-divider" id="div_recess_row">
+                    <label>Заглиблення стійки від дна/кришки (мм)</label>
+                    <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
+                  </div>
                 </div>
-                <div id="facade_zone_container"></div>
-              </div>
-            </div>
 
-            <div class="footer">
-              <button class="btn-sec" onclick="sketchup.rotate_90()" title="Поворот на 90° (Tab)">↻ 90°</button>
-              <button class="btn-sec" onclick="sketchup.reset_pos()" title="Знову прив'язати до курсора">⌖ Позиція</button>
-              <button class="btn-primary" onclick="sketchup.create_cabinet()">Створити тумбу</button>
+                <!-- 5. ВКЛАДКА: ДЕКОРАТИВНІ ПАНЕЛІ ТА ФАЛЬШ-ДОБОРИ -->
+                <div class="tab-pane" id="pane_sides">
+                  <div class="pane-title">Декоративні боковини та фальш-добори (входять у габарит Ш × Г)</div>
+                  <div class="row">
+                    <label>Ліва сторона</label>
+                    <div class="seg" id="seg_side_left">
+                      <button class="active" data-val="none" onclick="setSeg('side_left', 'none', this)">Без</button>
+                      <button data-val="deco" onclick="setSeg('side_left', 'deco', this)">Декор. панель</button>
+                      <button data-val="filler" onclick="setSeg('side_left', 'filler', this)">Фальш-добір</button>
+                    </div>
+                  </div>
+                  <div class="row">
+                    <label>Права сторона</label>
+                    <div class="seg" id="seg_side_right">
+                      <button class="active" data-val="none" onclick="setSeg('side_right', 'none', this)">Без</button>
+                      <button data-val="deco" onclick="setSeg('side_right', 'deco', this)">Декор. панель</button>
+                      <button data-val="filler" onclick="setSeg('side_right', 'filler', this)">Фальш-добір</button>
+                    </div>
+                  </div>
+                  <div id="side_limit_warn" class="warn-bar hidden">
+                    Загальна висота перевищує #{MAX_PART_LEN.to_i} мм — суцільна декоративна панель та фальш-добір недоступні (ліміт довжини деталі ДСП).
+                  </div>
+                  <div class="row hidden" id="filler_row">
+                    <label>Ширина фальш-добору вглиб (мм)</label>
+                    <input type="number" id="filler_w" value="100" step="1" oninput="sync()">
+                  </div>
+                </div>
+
+                <!-- 6. ВКЛАДКА: ВНУТРІШНІ ШУХЛЯДИ -->
+                <div class="tab-pane" id="pane_drawers">
+                  <div class="pane-title">Модуль внутрішніх шухляд (Blum Tandem)</div>
+                  <div id="drawer_mod_container"></div>
+                </div>
+
+                <!-- 7. ВКЛАДКА: ПОЛИЦІ -->
+                <div class="tab-pane" id="pane_shelves">
+                  <div class="pane-title">Вкладні полиці по зонах та секціях</div>
+                  <div class="zone-tabs hidden" id="shelf_zone_tabs">
+                    <div class="zone-tab active" onclick="switchShelfZone('main', this)">Основний корпус</div>
+                    <div class="zone-tab" onclick="switchShelfZone('ent', this)">Антресоль</div>
+                  </div>
+                  <div id="shelf_zone_container"></div>
+                </div>
+
+                <!-- 8. ВКЛАДКА: ФАСАДИ -->
+                <div class="tab-pane" id="pane_facades">
+                  <div class="pane-title">Фасади корпусу та антресолі</div>
+                  <div class="zone-tabs hidden" id="facade_zone_tabs">
+                    <div class="zone-tab active" onclick="switchFacadeZone('main', this)">Основний корпус</div>
+                    <div class="zone-tab" onclick="switchFacadeZone('ent', this)">Антресоль</div>
+                  </div>
+                  <div id="facade_zone_container"></div>
+                </div>
+
+              </div>
+
+              <!-- НИЖНЯ ПАНЕЛЬ ДІЙ -->
+              <div class="footer">
+                <button class="btn-sec" onclick="sketchup.rotate_90()" title="Поворот на 90° (Tab)">↻ 90°</button>
+                <button class="btn-sec" onclick="sketchup.reset_pos()" title="Знову прив'язати до курсора">⌖ Позиція</button>
+                <button class="btn-primary" onclick="sketchup.create_cabinet()">Створити шафу (окремі групи)</button>
+              </div>
+
             </div>
 
             <script>
               const MAX_PART_LEN = #{MAX_PART_LEN};
-
-              const ACC_TITLES = {
-                acc_entresol: 'Антресоль та стійки',
-                acc_sides: 'Боковини та цоколь',
-                acc_drawers: 'Внутрішні шухляди (Tandem)',
-                acc_shelves: 'Полиці',
-                acc_facades: 'Фасади'
-              };
 
               const state = {
                 bottom_type: 'inset',
@@ -1703,6 +1722,8 @@ module YoProstirTools
                 entresol_on: false,
                 div_main: 0,
                 div_entresol: 0,
+                div_main_widths: ['', '', ''],
+                div_ent_widths: ['', '', ''],
                 active_shelf_zone: 'main',
                 active_shelf_sec: 0,
                 active_facade_zone: 'main',
@@ -1760,20 +1781,81 @@ module YoProstirTools
                 }
               };
 
-              // Безпечна передня межа корпусу за фасадом (Правила 3 і 4: уступ + товщина + 2.5 мм зазор)
+              function switchMainTab(tabId, el) {
+                document.querySelectorAll('#nav_tabs .nav-tab').forEach(t => t.classList.remove('active'));
+                if (el) el.classList.add('active');
+                document.querySelectorAll('.workspace .tab-pane').forEach(p => p.classList.remove('active'));
+                const pane = document.getElementById('pane_' + tabId);
+                if (pane) pane.classList.add('active');
+              }
+
+              function computeShelfGapsJS(totalLen, numItems, itemT, rawInputs) {
+                const numGaps = numItems + 1;
+                const netSpan = totalLen - (numItems * itemT);
+                const fixedVals = new Array(numGaps).fill(null);
+                const autoIndices = [];
+                let fixedSum = 0;
+
+                for (let i = 0; i < numGaps; i++) {
+                  const raw = ((rawInputs && rawInputs[i]) || '').trim().replace(',', '.');
+                  const val = raw === '' ? NaN : parseFloat(raw);
+                  if (!isNaN(val) && val >= 0) {
+                    const r = Math.round(val * 10) / 10;
+                    fixedVals[i] = r;
+                    fixedSum = Math.round((fixedSum + r) * 10) / 10;
+                  } else {
+                    autoIndices.push(i);
+                  }
+                }
+
+                if (netSpan < -0.01) {
+                  return { gaps: fixedVals.map(v => v !== null ? v : 0), err: 'Сумарна товщина деталей більша за вільний просвіт!' };
+                }
+                if (autoIndices.length === 0) {
+                  const allF = fixedVals.map(v => v !== null ? v : 0);
+                  const sumAll = allF.reduce((a, b) => a + b, 0);
+                  if (sumAll > netSpan + 0.01) return { gaps: allF, err: 'Сума розмірів (' + sumAll + ' мм) перевищує просвіт (' + Math.round(netSpan) + ' мм)!' };
+                  return { gaps: allF, err: '' };
+                }
+                const rem = netSpan - fixedSum;
+                if (rem < -0.01) return { gaps: fixedVals.map(v => v !== null ? v : 0), err: 'Фіксовані розміри більші за вільний просвіт!' };
+
+                const eachAuto = Math.round((Math.max(0, rem) / autoIndices.length) * 10) / 10;
+                const res = new Array(numGaps).fill(0);
+                let sumBefore = 0;
+                const lastAuto = autoIndices[autoIndices.length - 1];
+                for (let i = 0; i < numGaps; i++) {
+                  if (fixedVals[i] !== null) res[i] = fixedVals[i];
+                  else if (i !== lastAuto) res[i] = eachAuto;
+                  if (i !== lastAuto) sumBefore = Math.round((sumBefore + res[i]) * 10) / 10;
+                }
+                res[lastAuto] = Math.round(Math.max(0, netSpan - sumBefore) * 10) / 10;
+                return { gaps: res, err: '' };
+              }
+
               function getZoneSafeInnerYJS(zone) {
-                const fcfg = zone === 'ent' ? state.facades_ent : state.facades_main;
+                const fm = state.facades_main;
+                const fe = state.entresol_on ? state.facades_ent : null;
                 const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
 
-                let facSafe = 0.0;
+                let carcassY0 = 0.0;
+                if (fm && fm.enabled && fm.mount === 'overlay') {
+                  carcassY0 = Math.max(carcassY0, (parseFloat(fm.thickness) || 18.0) + 2.5);
+                }
+                if (fe && fe.enabled && fe.mount === 'overlay') {
+                  carcassY0 = Math.max(carcassY0, (parseFloat(fe.thickness) || 18.0) + 2.5);
+                }
+
+                const fcfg = zone === 'ent' ? fe : fm;
+                let facSafe = carcassY0;
                 if (fcfg && fcfg.enabled && (fcfg.mount === 'inset' || fcfg.mount === 'inset_sides')) {
-                  facSafe = stepMm + (parseFloat(fcfg.thickness) || 18.0) + 2.5;
+                  facSafe = carcassY0 + stepMm + (parseFloat(fcfg.thickness) || 18.0) + 2.5;
                 }
 
                 const botInset = (state.bottom_type === 'inset' || (zone === 'main' && state.plinth_on && state.plinth_mode === 'between'));
                 const topInset = (state.top_type === 'inset');
-                const sideY0 = (!botInset || !topInset) ? stepMm : 0.0;
-                const horizY0 = (botInset || topInset) ? (sideY0 + stepMm) : 0.0;
+                const sideY0 = carcassY0 + ((!botInset || !topInset) ? stepMm : 0.0);
+                const horizY0 = (botInset || topInset) ? (sideY0 + stepMm) : carcassY0;
 
                 return Math.max(facSafe, horizY0);
               }
@@ -1893,14 +1975,6 @@ module YoProstirTools
                 document.getElementById('side_limit_warn').classList.toggle('hidden', !sideBlocked);
               }
 
-              function toggleAcc(id) {
-                const card = document.getElementById(id);
-                const isOpen = card.classList.toggle('open');
-                const arrow = document.getElementById(id + '_arrow');
-                const baseText = ACC_TITLES[id] || '';
-                arrow.textContent = (isOpen ? '▾ ' : '▸ ') + baseText;
-              }
-
               function setVal(id, val) {
                 document.getElementById(id).value = val;
                 onDimChange();
@@ -1909,6 +1983,7 @@ module YoProstirTools
               function onDimChange() {
                 enforcePartLimits();
                 updateVisibility();
+                renderDividerSections();
                 renderDrawerModule();
                 renderShelfZone();
                 renderFacadeZone();
@@ -1920,6 +1995,7 @@ module YoProstirTools
                 const hasFiller = (state.side_left === 'filler' || state.side_right === 'filler');
                 document.getElementById('filler_row').classList.toggle('hidden', !hasFiller);
                 document.getElementById('div_entresol_row').classList.toggle('hidden', !state.entresol_on);
+                document.getElementById('div_ent_secs_container').classList.toggle('hidden', !state.entresol_on);
                 const hasDiv = (state.div_main > 0 || (state.entresol_on && state.div_entresol > 0));
                 document.getElementById('div_recess_row').classList.toggle('hidden', !hasDiv);
 
@@ -1942,6 +2018,7 @@ module YoProstirTools
                 }
                 enforcePartLimits();
                 updateVisibility();
+                renderDividerSections();
                 renderDrawerModule();
                 renderShelfZone();
                 sync();
@@ -1954,25 +2031,101 @@ module YoProstirTools
                 document.getElementById(boxId).classList.toggle('hidden', !on);
                 enforcePartLimits();
                 updateVisibility();
+                renderDividerSections();
                 renderDrawerModule();
                 renderShelfZone();
                 renderFacadeZone();
                 sync();
               }
 
-              function getZoneSectionWidths(zone) {
+              function getZoneSectionCalc(zone) {
                 const cw = getCarcassWidthJS();
                 const t = parseFloat(document.getElementById('thickness').value) || 18;
                 const divs = zone === 'ent' ? state.div_entresol : state.div_main;
+                const rawArr = zone === 'ent' ? state.div_ent_widths : state.div_main_widths;
                 const innerW = Math.max(0, cw - 2 * t);
-                const count = divs + 1;
-                const secW = (innerW - divs * t) / count;
-                return Array.from({ length: count }, () => Math.round(secW * 10) / 10);
+                if (divs <= 0) return { gaps: [Math.round(innerW * 10) / 10], err: '', innerW };
+                const calc = computeShelfGapsJS(innerW, divs, t, rawArr);
+                return { gaps: calc.gaps, err: calc.err, innerW };
               }
 
-              // ---------------------------------------------------------------
-              // РЕНДЕР ТА РОЗРАХУНОК МОДУЛЯ ВНУТРІШНІХ ШУХЛЯД
-              // ---------------------------------------------------------------
+              function getZoneSectionWidths(zone) {
+                return getZoneSectionCalc(zone).gaps;
+              }
+
+              function renderDividerZoneBox(zone, containerId) {
+                const container = document.getElementById(containerId);
+                if (!container) return;
+                const divs = zone === 'ent' ? state.div_entresol : state.div_main;
+                if (divs <= 0) {
+                  container.innerHTML = '';
+                  return;
+                }
+
+                const rawArr = zone === 'ent' ? state.div_ent_widths : state.div_main_widths;
+                const calc = getZoneSectionCalc(zone);
+                const netSpan = Math.max(0, Math.round((calc.innerW - divs * (parseFloat(document.getElementById('thickness').value) || 18)) * 10) / 10);
+
+                let html = `
+                  <div class="sub-panel">
+                    <div class="sub-title">
+                      <span>Ширина секцій у просвіті (пусто = авто порівну)</span>
+                      <span style="font-weight:500; color:#64748b;">Сума просвітів: ${netSpan} мм</span>
+                    </div>
+                `;
+
+                for (let i = 0; i <= divs; i++) {
+                  html += `
+                    <div class="gap-row">
+                      <span style="font-size:12px;">Секція ${i + 1}:</span>
+                      <input type="text" placeholder="Авто" value="${rawArr[i] || ''}" oninput="updateDividerWidth('${zone}', ${i}, this.value)">
+                      <span class="gap-badge">${calc.gaps[i]} мм</span>
+                    </div>
+                  `;
+                }
+
+                html += `<div class="err-msg" style="display:${calc.err ? 'block' : 'none'};">${calc.err || ''}</div></div>`;
+                container.innerHTML = html;
+              }
+
+              function refreshDividerBadges(zone, containerId) {
+                const container = document.getElementById(containerId);
+                if (!container) return;
+                const calc = getZoneSectionCalc(zone);
+                const badges = container.querySelectorAll('.gap-badge');
+                calc.gaps.forEach((w, idx) => {
+                  if (badges[idx]) badges[idx].textContent = w + ' мм';
+                });
+                const errEl = container.querySelector('.err-msg');
+                if (errEl) {
+                  errEl.textContent = calc.err || '';
+                  errEl.style.display = calc.err ? 'block' : 'none';
+                }
+              }
+
+              function renderDividerSections() {
+                renderDividerZoneBox('main', 'div_main_secs_container');
+                if (state.entresol_on) {
+                  renderDividerZoneBox('ent', 'div_ent_secs_container');
+                } else {
+                  const entBox = document.getElementById('div_ent_secs_container');
+                  if (entBox) entBox.innerHTML = '';
+                }
+              }
+
+              function updateDividerWidth(zone, secIdx, val) {
+                if (zone === 'ent') {
+                  state.div_ent_widths[secIdx] = val;
+                  refreshDividerBadges('ent', 'div_ent_secs_container');
+                } else {
+                  state.div_main_widths[secIdx] = val;
+                  refreshDividerBadges('main', 'div_main_secs_container');
+                }
+                renderDrawerModule();
+                renderShelfZone();
+                sync();
+              }
+
               function computeDrawerSummaryJS() {
                 const dm = state.drawer_mod;
                 const secWidths = getZoneSectionWidths('main');
@@ -1981,10 +2134,14 @@ module YoProstirTools
                 const secW = secWidths[dm.section_idx] || 0;
                 const boardT = parseFloat(document.getElementById('thickness').value) || 18;
                 const h = parseFloat(document.getElementById('h').value) || 2100;
-                const d = parseFloat(document.getElementById('d').value) || 576;
+                const totalD = parseFloat(document.getElementById('d').value) || 600;
+                const hdfT = parseFloat(document.getElementById('hdf_thick').value) || 3;
                 const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
-                const rebateDepth = state.back_type === 'inset' ? 3.2 : 0;
-                const innerBackY = d - rebateDepth;
+
+                const isInsetBack = (state.back_type === 'inset');
+                const carcassBack = isInsetBack ? totalD : (totalD - hdfT);
+                const rebateDepth = isInsetBack ? 3.2 : 0;
+                const innerBackY = carcassBack - rebateDepth;
 
                 const hasLeft = (dm.frame_type === 'p_shape' || dm.frame_type === 'g_left');
                 const hasRight = (dm.frame_type === 'p_shape' || dm.frame_type === 'g_right');
@@ -2225,9 +2382,6 @@ module YoProstirTools
                 sync();
               }
 
-              // ---------------------------------------------------------------
-              // ПОЛИЦІ (З УРАХУВАННЯМ ВИСОТИ МОДУЛЯ ШУХЛЯД)
-              // ---------------------------------------------------------------
               function switchShelfZone(zone, el) {
                 state.active_shelf_zone = zone;
                 state.active_shelf_sec = 0;
@@ -2253,50 +2407,6 @@ module YoProstirTools
                   return Math.max(0, chamberH - zTop);
                 }
                 return chamberH;
-              }
-
-              function computeShelfGapsJS(totalLen, numItems, shelfT, rawInputs) {
-                const numGaps = numItems + 1;
-                const netSpan = totalLen - (numItems * shelfT);
-                const fixedVals = new Array(numGaps).fill(null);
-                const autoIndices = [];
-                let fixedSum = 0;
-
-                for (let i = 0; i < numGaps; i++) {
-                  const raw = (rawInputs[i] || '').trim().replace(',', '.');
-                  const val = raw === '' ? NaN : parseFloat(raw);
-                  if (!isNaN(val) && val >= 0) {
-                    const r = Math.round(val * 10) / 10;
-                    fixedVals[i] = r;
-                    fixedSum = Math.round((fixedSum + r) * 10) / 10;
-                  } else {
-                    autoIndices.push(i);
-                  }
-                }
-
-                if (netSpan < -0.01) {
-                  return { gaps: fixedVals.map(v => v !== null ? v : 0), err: 'Сумарна товщина полиць більша за вільний просвіт!' };
-                }
-                if (autoIndices.length === 0) {
-                  const allF = fixedVals.map(v => v !== null ? v : 0);
-                  const sumAll = allF.reduce((a, b) => a + b, 0);
-                  if (sumAll > netSpan + 0.01) return { gaps: allF, err: 'Проміжки (' + sumAll + ' мм) перевищують просвіт (' + Math.round(netSpan) + ' мм)!' };
-                  return { gaps: allF, err: '' };
-                }
-                const rem = netSpan - fixedSum;
-                if (rem < -0.01) return { gaps: fixedVals.map(v => v !== null ? v : 0), err: 'Фіксовані проміжки більші за висоту просвіту!' };
-
-                const eachAuto = Math.round((Math.max(0, rem) / autoIndices.length) * 10) / 10;
-                const res = new Array(numGaps).fill(0);
-                let sumBefore = 0;
-                const lastAuto = autoIndices[autoIndices.length - 1];
-                for (let i = 0; i < numGaps; i++) {
-                  if (fixedVals[i] !== null) res[i] = fixedVals[i];
-                  else if (i !== lastAuto) res[i] = eachAuto;
-                  if (i !== lastAuto) sumBefore = Math.round((sumBefore + res[i]) * 10) / 10;
-                }
-                res[lastAuto] = Math.round(Math.max(0, netSpan - sumBefore) * 10) / 10;
-                return { gaps: res, err: '' };
               }
 
               function refreshShelfGapBadges() {
@@ -2439,9 +2549,6 @@ module YoProstirTools
                 sync();
               }
 
-              // ---------------------------------------------------------------
-              // ФАСАДИ (НАКЛАДНІ / ВКЛАДНІ / КОМБІНОВАНІ МІЖ СТІЙКАМИ)
-              // ---------------------------------------------------------------
               function switchFacadeZone(zone, el) {
                 state.active_facade_zone = zone;
                 Array.from(el.parentElement.children).forEach(t => t.classList.remove('active'));
@@ -2550,6 +2657,7 @@ module YoProstirTools
                           <button class="preset-btn" onclick="setFacadeField('gap_bottom', 0, true)">0</button>
                           <button class="preset-btn" onclick="setFacadeField('gap_bottom', 1.5, true)">1.5</button>
                           <button class="preset-btn" onclick="setFacadeField('gap_bottom', 3, true)">3</button>
+                          <button class="preset-btn" onclick="setFacadeField('gap_bottom', 5, true)">5</button>
                           ${plinthPreset}
                         </div>
                       </div>
@@ -2615,86 +2723,20 @@ module YoProstirTools
                 sync();
               }
 
-              function countZoneShelves(zone) {
-                const zKey = zone === 'ent' ? 'shelves_ent' : 'shelves_main';
-                const cfg = state[zKey];
-                if (!cfg.enabled) return 0;
-                const numSecs = (zone === 'ent' ? state.div_entresol : state.div_main) + 1;
-                let total = 0;
-                for (let i = 0; i < numSecs; i++) {
-                  total += (cfg.sections[i] ? cfg.sections[i].num_items : 0);
-                }
-                return total;
-              }
+              function updateTabIndicators() {
+                const setDot = (id, active) => {
+                  const el = document.getElementById(id);
+                  if (el) el.classList.toggle('has-active', !!active);
+                };
 
-              function updateAccordionBadges() {
-                const eBadge = document.getElementById('acc_entresol_badge');
-                const eParts = [];
-                if (state.entresol_on) {
-                  const eh = parseFloat(document.getElementById('entresol_h').value) || 0;
-                  eParts.push('антр. ' + eh + ' мм');
-                }
-                if (state.div_main > 0) eParts.push('стійки: ' + state.div_main);
-                if (state.entresol_on && state.div_entresol > 0) eParts.push('стійки антр: ' + state.div_entresol);
-                if (eParts.length > 0) {
-                  eBadge.textContent = eParts.join(' • ');
-                  eBadge.classList.add('on');
-                } else {
-                  eBadge.textContent = 'Вимкнено';
-                  eBadge.classList.remove('on');
-                }
-
-                const sideBadge = document.getElementById('acc_sides_badge');
-                const sideParts = [];
-                const sideLabel = { deco: 'декор', filler: 'добір' };
-                if (state.side_left !== 'none') sideParts.push('ліво: ' + sideLabel[state.side_left]);
-                if (state.side_right !== 'none') sideParts.push('право: ' + sideLabel[state.side_right]);
-                if (state.plinth_on) {
-                  const ph = parseFloat(document.getElementById('plinth_h').value) || 0;
-                  sideParts.push('цоколь ' + ph + ' мм');
-                }
-                if (sideParts.length > 0) {
-                  sideBadge.textContent = sideParts.join(' • ');
-                  sideBadge.classList.add('on');
-                } else {
-                  sideBadge.textContent = 'Вимкнено';
-                  sideBadge.classList.remove('on');
-                }
-
-                const dBadge = document.getElementById('acc_drawers_badge');
-                if (state.drawer_mod.enabled) {
-                  const dm = state.drawer_mod;
-                  const fMap = { p_shape: 'П', g_left: 'Г-л', g_right: 'Г-п', top_only: 'кришка' };
-                  dBadge.textContent = dm.num_drawers + ' шт (' + (fMap[dm.frame_type] || 'П') + ', верх ' + dm.z_top + ' мм)';
-                  dBadge.classList.add('on');
-                } else {
-                  dBadge.textContent = 'Вимкнено';
-                  dBadge.classList.remove('on');
-                }
-
-                const sBadge = document.getElementById('acc_shelves_badge');
-                const sParts = [];
-                if (state.shelves_main.enabled) sParts.push('шафа: ' + countZoneShelves('main') + ' шт');
-                if (state.entresol_on && state.shelves_ent.enabled) sParts.push('антр: ' + countZoneShelves('ent') + ' шт');
-                if (sParts.length > 0) {
-                  sBadge.textContent = sParts.join(' • ');
-                  sBadge.classList.add('on');
-                } else {
-                  sBadge.textContent = 'Вимкнено';
-                  sBadge.classList.remove('on');
-                }
-
-                const fBadge = document.getElementById('acc_facades_badge');
-                const fParts = [];
-                if (state.facades_main.enabled) fParts.push('шафа: ' + state.facades_main.num_facades + ' шт');
-                if (state.entresol_on && state.facades_ent.enabled) fParts.push('антр: ' + state.facades_ent.num_facades + ' шт');
-                if (fParts.length > 0) {
-                  fBadge.textContent = fParts.join(' • ');
-                  fBadge.classList.add('on');
-                } else {
-                  fBadge.textContent = 'Вимкнено';
-                  fBadge.classList.remove('on');
-                }
+                const carcassActive = (state.back_type === 'inset' || state.plinth_on);
+                setDot('tab_carcass', carcassActive);
+                setDot('tab_entresol', state.entresol_on);
+                setDot('tab_dividers', state.div_main > 0 || (state.entresol_on && state.div_entresol > 0));
+                setDot('tab_sides', state.side_left !== 'none' || state.side_right !== 'none');
+                setDot('tab_drawers', state.drawer_mod.enabled);
+                setDot('tab_shelves', state.shelves_main.enabled || (state.entresol_on && state.shelves_ent.enabled));
+                setDot('tab_facades', state.facades_main.enabled || (state.entresol_on && state.facades_ent.enabled));
               }
 
               function sync() {
@@ -2706,13 +2748,24 @@ module YoProstirTools
                 const eh = state.entresol_on ? (parseFloat(document.getElementById('entresol_h').value) || 0) : 0;
                 const cw = getCarcassWidthJS();
 
-                const totalH = h + ph + eh;
-                const totalD = state.back_type === 'overlay' ? (d + hdf) : d;
-                const carcassNote = cw < w ? (' (корпус ' + cw + ' мм)') : '';
-                document.getElementById('total_info').innerText =
-                  'Загальний габарит (Ш × В × Г): ' + w + ' × ' + totalH + ' × ' + totalD + ' мм' + carcassNote;
+                const fm = state.facades_main;
+                const fe = state.entresol_on ? state.facades_ent : null;
+                let frontSetback = 0;
+                if (fm && fm.enabled && fm.mount === 'overlay') frontSetback = Math.max(frontSetback, (parseFloat(fm.thickness) || 18) + 2.5);
+                if (fe && fe.enabled && fe.mount === 'overlay') frontSetback = Math.max(frontSetback, (parseFloat(fe.thickness) || 18) + 2.5);
+                const backSetback = (state.back_type === 'overlay') ? hdf : 0;
+                const cd = Math.max(10, Math.round((d - frontSetback - backSetback) * 10) / 10);
 
-                updateAccordionBadges();
+                const totalH = h + ph + eh;
+                const notes = [];
+                if (cw < w) notes.push('Ш корп. ' + cw + ' мм');
+                if (cd < d) notes.push('Г корп. ' + cd + ' мм');
+                const noteStr = notes.length > 0 ? (' (' + notes.join(', ') + ')') : '';
+
+                document.getElementById('total_info').innerText =
+                  'Габарит: ' + w + ' × ' + totalH + ' × ' + d + ' мм' + noteStr;
+
+                updateTabIndicators();
                 refreshDrawerSummaryBox();
 
                 const payload = {
@@ -2741,6 +2794,8 @@ module YoProstirTools
                   entresol_h: parseFloat(document.getElementById('entresol_h').value) || 500,
                   div_main: state.div_main,
                   div_entresol: state.entresol_on ? state.div_entresol : 0,
+                  div_main_widths: state.div_main_widths,
+                  div_ent_widths: state.div_ent_widths,
                   div_recess: parseFloat(document.getElementById('div_recess').value) || 1,
                   drawer_mod: state.drawer_mod,
                   shelves_main: state.shelves_main,
@@ -2762,6 +2817,7 @@ module YoProstirTools
 
               window.onload = () => {
                 enforcePartLimits();
+                renderDividerSections();
                 renderDrawerModule();
                 renderShelfZone();
                 renderFacadeZone();
