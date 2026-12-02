@@ -46,8 +46,8 @@ module YoProstirTools
       def default_facade_config
         {
           enabled: false,
-          mount: 'overlay',        # 'overlay' | 'inset' | 'inset_sides'
-          overlay_horiz: 'both',   # 'both' | 'bottom' | 'top' (коли mount == 'inset_sides')
+          mount: 'overlay',        # 'overlay' | 'inset' | 'inset_sides' | 'inset_left' | 'inset_right'
+          overlay_horiz: 'both',   # 'both' | 'bottom' | 'top' (коли mount у inset_sides / inset_left / inset_right)
           direction: 'Width',      # 'Width' | 'Height'
           thickness: 18.0,
           num_facades: 2,
@@ -346,7 +346,9 @@ module YoProstirTools
             fy0: carcass_y0,
             safe_inner_y: carcass_y0,
             covers_bottom: false,
-            covers_top: false
+            covers_top: false,
+            covers_left: false,
+            covers_right: false
           }
         end
 
@@ -362,9 +364,11 @@ module YoProstirTools
             fy0: fy0,
             safe_inner_y: fy0 + ft + 2.5,
             covers_bottom: false,
-            covers_top: false
+            covers_top: false,
+            covers_left: false,
+            covers_right: false
           }
-        elsif mount == 'inset_sides'
+        elsif %w[inset_sides inset_left inset_right].include?(mount)
           fy0 = carcass_y0 + step_mm
           oh = fcfg[:overlay_horiz].to_s
           {
@@ -374,7 +378,9 @@ module YoProstirTools
             fy0: fy0,
             safe_inner_y: fy0 + ft + 2.5,
             covers_bottom: %w[both bottom].include?(oh),
-            covers_top: %w[both top].include?(oh)
+            covers_top: %w[both top].include?(oh),
+            covers_left: (mount == 'inset_right'),
+            covers_right: (mount == 'inset_left')
           }
         else
           {
@@ -384,7 +390,9 @@ module YoProstirTools
             fy0: carcass_y0 - (ft + 2.5),
             safe_inner_y: carcass_y0,
             covers_bottom: false,
-            covers_top: false
+            covers_top: false,
+            covers_left: false,
+            covers_right: false
           }
         end
       end
@@ -948,9 +956,17 @@ module YoProstirTools
           zone_w  = base_w - 2.0 * t_board
           zone_z0 = actual_in_z0
           zone_h  = zone_top_in - zone_z0
-        elsif mount == 'inset_sides'
-          zone_x0 = base_x0 + t_board
-          zone_w  = base_w - 2.0 * t_board
+        elsif %w[inset_sides inset_left inset_right].include?(mount)
+          if mount == 'inset_sides'
+            zone_x0 = base_x0 + t_board
+            zone_w  = base_w - 2.0 * t_board
+          elsif mount == 'inset_left'
+            zone_x0 = base_x0 + t_board
+            zone_w  = base_w - t_board
+          else
+            zone_x0 = base_x0
+            zone_w  = base_w - t_board
+          end
           oh = cfg[:overlay_horiz].to_s
           cov_bot = %w[both bottom].include?(oh)
           cov_top = %w[both top].include?(oh)
@@ -1062,22 +1078,38 @@ module YoProstirTools
         main_fac_info = analyze_zone_facade_intrusion(fmain_cfg, step_mm, carcass_y0)
         ent_fac_info  = analyze_zone_facade_intrusion(fent_cfg,  step_mm, carcass_y0)
 
-        eff_bottom_type = main_fac_info[:covers_bottom] ? 'inset' : @params[:bottom_type]
-        eff_top_type    = main_fac_info[:covers_top]    ? 'inset' : @params[:top_type]
+        # Визначаємо для кожної сторони (лівої і правої), чи вкладається туди фасад, чи накладається на неї
+        left_side_is_inset_fac  = main_fac_info[:enabled] && %w[inset inset_sides inset_left].include?(main_fac_info[:mount])
+        right_side_is_inset_fac = main_fac_info[:enabled] && %w[inset inset_sides inset_right].include?(main_fac_info[:mount])
 
-        bottom_is_inset = (eff_bottom_type == 'inset' || (plinth_on && plinth_mode == 'between'))
-        top_is_inset    = (eff_top_type == 'inset')
-        max_main_h = MAX_PART_LEN + (bottom_is_inset ? 0.0 : t) + (top_is_inset ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
-        h = [h, max_main_h].min
+        base_bot_inset = (@params[:bottom_type] == 'inset' || (plinth_on && plinth_mode == 'between'))
+        base_top_inset = (@params[:top_type] == 'inset')
 
-        eff_ent_bot_type = ent_fac_info[:covers_bottom] ? 'inset' : @params[:bottom_type]
-        eff_ent_top_type = ent_fac_info[:covers_top]    ? 'inset' : @params[:top_type]
-        ent_bot_inset = (eff_ent_bot_type == 'inset')
-        ent_top_inset = (eff_ent_top_type == 'inset')
+        # Якщо на цій стороні фасад вкладається у стійку І накладається на дно/кришку, то горизонт на цій стороні мусить бути вкладним;
+        # на протилежній (накладній) стороні зберігається налаштування з вкладки "Конструкція"
+        bot_inset_left  = (left_side_is_inset_fac  && main_fac_info[:covers_bottom]) ? true : base_bot_inset
+        bot_inset_right = (right_side_is_inset_fac && main_fac_info[:covers_bottom]) ? true : base_bot_inset
+
+        top_inset_left  = (left_side_is_inset_fac  && main_fac_info[:covers_top]) ? true : base_top_inset
+        top_inset_right = (right_side_is_inset_fac && main_fac_info[:covers_top]) ? true : base_top_inset
+
+        max_main_h_left  = MAX_PART_LEN + (bot_inset_left  ? 0.0 : t) + (top_inset_left  ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
+        max_main_h_right = MAX_PART_LEN + (bot_inset_right ? 0.0 : t) + (top_inset_right ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
+        h = [h, max_main_h_left, max_main_h_right].min
+
+        ent_left_is_inset_fac  = ent_fac_info[:enabled] && %w[inset inset_sides inset_left].include?(ent_fac_info[:mount])
+        ent_right_is_inset_fac = ent_fac_info[:enabled] && %w[inset inset_sides inset_right].include?(ent_fac_info[:mount])
+
+        ent_bot_inset_left  = (ent_left_is_inset_fac  && ent_fac_info[:covers_bottom]) ? true : (@params[:bottom_type] == 'inset')
+        ent_bot_inset_right = (ent_right_is_inset_fac && ent_fac_info[:covers_bottom]) ? true : (@params[:bottom_type] == 'inset')
+
+        ent_top_inset_left  = (ent_left_is_inset_fac  && ent_fac_info[:covers_top]) ? true : (@params[:top_type] == 'inset')
+        ent_top_inset_right = (ent_right_is_inset_fac && ent_fac_info[:covers_top]) ? true : (@params[:top_type] == 'inset')
 
         if ent_on && ent_h > 0
-          max_ent_h = MAX_PART_LEN + (ent_bot_inset ? 0.0 : t) + (ent_top_inset ? 0.0 : t)
-          ent_h = [ent_h, max_ent_h].min
+          max_ent_h_l = MAX_PART_LEN + (ent_bot_inset_left  ? 0.0 : t) + (ent_top_inset_left  ? 0.0 : t)
+          max_ent_h_r = MAX_PART_LEN + (ent_bot_inset_right ? 0.0 : t) + (ent_top_inset_right ? 0.0 : t)
+          ent_h = [ent_h, max_ent_h_l, max_ent_h_r].min
         end
 
         carcass_z0 = plinth_h
@@ -1096,30 +1128,57 @@ module YoProstirTools
         div_step    = [@params[:div_recess].to_f, step_mm].max
 
         if plinth_on && plinth_mode == 'between'
-          side_z0 = 0.0
+          side_z0_left  = 0.0
+          side_z0_right = 0.0
         else
-          side_z0 = carcass_z0 + (bottom_is_inset ? 0.0 : t)
+          side_z0_left  = carcass_z0 + (bot_inset_left  ? 0.0 : t)
+          side_z0_right = carcass_z0 + (bot_inset_right ? 0.0 : t)
         end
 
-        side_z1 = carcass_z1 - (top_is_inset ? 0.0 : t)
-        side_h  = [[side_z1 - side_z0, 1.0].max, MAX_PART_LEN].min
+        side_z1_left  = carcass_z1 - (top_inset_left  ? 0.0 : t)
+        side_z1_right = carcass_z1 - (top_inset_right ? 0.0 : t)
+        side_h_left   = [[side_z1_left  - side_z0_left,  1.0].max, MAX_PART_LEN].min
+        side_h_right  = [[side_z1_right - side_z0_right, 1.0].max, MAX_PART_LEN].min
 
-        side_y0_m = carcass_y0 + ((!bottom_is_inset || !top_is_inset) ? step_mm : 0.0)
+        # Передній край кожної стійки:
+        # якщо фасад накладається на цю стійку (covers_left / covers_right), стійка ховається за фасад на safe_inner_y,
+        # плюс додатковий уступ 1 мм, якщо до цієї стійки примикає накладне дно чи кришка
+        left_overlay_step  = (!bot_inset_left  || !top_inset_left)  ? step_mm : 0.0
+        right_overlay_step = (!bot_inset_right || !top_inset_right) ? step_mm : 0.0
 
-        bot_y0 = if bottom_is_inset
-                   [side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+        side_y0_left_m  = main_fac_info[:covers_left]  ? (main_fac_info[:safe_inner_y] + left_overlay_step)  : (carcass_y0 + left_overlay_step)
+        side_y0_right_m = main_fac_info[:covers_right] ? (main_fac_info[:safe_inner_y] + right_overlay_step) : (carcass_y0 + right_overlay_step)
+        deepest_side_y0_m = [side_y0_left_m, side_y0_right_m].max
+
+        any_bot_inset = bot_inset_left || bot_inset_right
+        all_bot_inset = bot_inset_left && bot_inset_right
+        bot_y0 = if all_bot_inset
+                   [deepest_side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+                 elsif any_bot_inset
+                   # Дно однією стороною накладне, іншою вкладне: йде врівень з накладною стороною (за фасадом на тій стороні)
+                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
-                   carcass_y0
+                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  end
 
-        top_y0 = if top_is_inset
-                   [side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+        any_top_inset = top_inset_left || top_inset_right
+        all_top_inset = top_inset_left && top_inset_right
+        top_y0 = if all_top_inset
+                   [deepest_side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+                 elsif any_top_inset
+                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
-                   carcass_y0
+                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  end
 
-        d_left_m   = [main_binfo[:y1_left] - side_y0_m, 10.0].max
-        d_right_m  = [main_binfo[:y1_right] - side_y0_m, 10.0].max
+        d_left_m   = [main_binfo[:y1_left] - side_y0_left_m, 10.0].max
+        d_right_m  = [main_binfo[:y1_right] - side_y0_right_m, 10.0].max
         d_bottom   = [main_binfo[:y1_bottom] - bot_y0, 10.0].max
         d_top      = [main_binfo[:y1_top] - top_y0, 10.0].max
 
@@ -1133,26 +1192,18 @@ module YoProstirTools
         parts = []
 
         # --- ОСНОВНИЙ КОРПУС ---
-        parts << { name: 'Стійка ліва', role: :side, group: :main, x: cx0.mm, y: side_y0_m.mm, z: side_z0.mm, dx: t.mm, dy: d_left_m.mm, dz: side_h.mm }
-        parts << { name: 'Стійка права', role: :side, group: :main, x: (cx0 + w - t).mm, y: side_y0_m.mm, z: side_z0.mm, dx: t.mm, dy: d_right_m.mm, dz: side_h.mm }
+        parts << { name: 'Стійка ліва', role: :side, group: :main, x: cx0.mm, y: side_y0_left_m.mm, z: side_z0_left.mm, dx: t.mm, dy: d_left_m.mm, dz: side_h_left.mm }
+        parts << { name: 'Стійка права', role: :side, group: :main, x: (cx0 + w - t).mm, y: side_y0_right_m.mm, z: side_z0_right.mm, dx: t.mm, dy: d_right_m.mm, dz: side_h_right.mm }
 
-        if bottom_is_inset
-          bot_x = cx0 + t
-          bot_w = w - 2.0 * t
-        else
-          bot_x = cx0
-          bot_w = w
-        end
-        parts << { name: 'Дно', role: :horizontal, group: :main, x: bot_x.mm, y: bot_y0.mm, z: carcass_z0.mm, dx: bot_w.mm, dy: d_bottom.mm, dz: t.mm }
+        bot_x0 = bot_inset_left ? (cx0 + t) : cx0
+        bot_x1 = bot_inset_right ? (cx0 + w - t) : (cx0 + w)
+        bot_w  = [bot_x1 - bot_x0, 10.0].max
+        parts << { name: 'Дно', role: :horizontal, group: :main, x: bot_x0.mm, y: bot_y0.mm, z: carcass_z0.mm, dx: bot_w.mm, dy: d_bottom.mm, dz: t.mm }
 
-        if top_is_inset
-          top_x = cx0 + t
-          top_w = w - 2.0 * t
-        else
-          top_x = cx0
-          top_w = w
-        end
-        append_top_horizontal_parts(parts, :horizontal, :main, 'Кришка', top_x, top_w, top_y0, d_top, carcass_z1 - t, t, use_stretchers, stretcher_w)
+        top_x0 = top_inset_left ? (cx0 + t) : cx0
+        top_x1 = top_inset_right ? (cx0 + w - t) : (cx0 + w)
+        top_w  = [top_x1 - top_x0, 10.0].max
+        append_top_horizontal_parts(parts, :horizontal, :main, 'Кришка', top_x0, top_w, top_y0, d_top, carcass_z1 - t, t, use_stretchers, stretcher_w)
 
         main_sections = []
         if div_main > 0
@@ -1205,7 +1256,7 @@ module YoProstirTools
           else
             pl_x = cx0 + t
             pl_w = w - 2.0 * t
-            base_pl_y = main_fac_info[:covers_bottom] ? (main_safe_y + plinth_rec) : (side_y0_m + step_mm + plinth_rec)
+            base_pl_y = main_fac_info[:covers_bottom] ? (main_safe_y + plinth_rec) : (deepest_side_y0_m + step_mm + plinth_rec)
             pl_y = base_pl_y
           end
           parts << { name: 'Цоколь', role: :plinth, group: :main, x: pl_x.mm, y: pl_y.mm, z: 0.mm, dx: pl_w.mm, dy: t.mm, dz: plinth_h.mm }
@@ -1223,39 +1274,63 @@ module YoProstirTools
           ent_safe_y = ent_fac_info[:safe_inner_y]
           ent_inner_back_y = ent_binfo[:inner_back_y]
 
-          ent_side_y0 = carcass_y0 + ((!ent_bot_inset || !ent_top_inset) ? step_mm : 0.0)
+          ent_left_ov_step  = (!ent_bot_inset_left  || !ent_top_inset_left)  ? step_mm : 0.0
+          ent_right_ov_step = (!ent_bot_inset_right || !ent_top_inset_right) ? step_mm : 0.0
 
-          ent_bot_y0 = if ent_bot_inset
-                         [ent_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
+          ent_side_y0_left  = ent_fac_info[:covers_left]  ? (ent_safe_y + ent_left_ov_step)  : (carcass_y0 + ent_left_ov_step)
+          ent_side_y0_right = ent_fac_info[:covers_right] ? (ent_safe_y + ent_right_ov_step) : (carcass_y0 + ent_right_ov_step)
+          ent_deepest_side_y0 = [ent_side_y0_left, ent_side_y0_right].max
+
+          ent_all_bot_inset = ent_bot_inset_left && ent_bot_inset_right
+          ent_any_bot_inset = ent_bot_inset_left || ent_bot_inset_right
+          ent_bot_y0 = if ent_all_bot_inset
+                         [ent_deepest_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
+                       elsif ent_any_bot_inset
+                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
                        else
-                         carcass_y0
+                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0].max
                        end
 
-          ent_top_y0 = if ent_top_inset
-                         [ent_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
+          ent_all_top_inset = ent_top_inset_left && ent_top_inset_right
+          ent_any_top_inset = ent_top_inset_left || ent_top_inset_right
+          ent_top_y0 = if ent_all_top_inset
+                         [ent_deepest_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
+                       elsif ent_any_top_inset
+                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
                        else
-                         carcass_y0
+                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0].max
                        end
 
-          ent_d_left   = [ent_binfo[:y1_left] - ent_side_y0, 10.0].max
-          ent_d_right  = [ent_binfo[:y1_right] - ent_side_y0, 10.0].max
+          ent_d_left   = [ent_binfo[:y1_left] - ent_side_y0_left, 10.0].max
+          ent_d_right  = [ent_binfo[:y1_right] - ent_side_y0_right, 10.0].max
           ent_d_bottom = [ent_binfo[:y1_bottom] - ent_bot_y0, 10.0].max
           ent_d_top    = [ent_binfo[:y1_top] - ent_top_y0, 10.0].max
 
-          ent_side_z0 = ent_z0 + (ent_bot_inset ? 0.0 : t)
-          ent_side_z1 = ent_z1 - (ent_top_inset ? 0.0 : t)
-          ent_side_h  = [[ent_side_z1 - ent_side_z0, 1.0].max, MAX_PART_LEN].min
+          ent_side_z0_left  = ent_z0 + (ent_bot_inset_left  ? 0.0 : t)
+          ent_side_z0_right = ent_z0 + (ent_bot_inset_right ? 0.0 : t)
+          ent_side_z1_left  = ent_z1 - (ent_top_inset_left  ? 0.0 : t)
+          ent_side_z1_right = ent_z1 - (ent_top_inset_right ? 0.0 : t)
+          ent_side_h_left   = [[ent_side_z1_left  - ent_side_z0_left,  1.0].max, MAX_PART_LEN].min
+          ent_side_h_right  = [[ent_side_z1_right - ent_side_z0_right, 1.0].max, MAX_PART_LEN].min
 
-          parts << { name: 'Стійка ліва (антресоль)', role: :entresol, group: :entresol, x: cx0.mm, y: ent_side_y0.mm, z: ent_side_z0.mm, dx: t.mm, dy: ent_d_left.mm, dz: ent_side_h.mm }
-          parts << { name: 'Стійка права (антресоль)', role: :entresol, group: :entresol, x: (cx0 + w - t).mm, y: ent_side_y0.mm, z: ent_side_z0.mm, dx: t.mm, dy: ent_d_right.mm, dz: ent_side_h.mm }
+          parts << { name: 'Стійка ліва (антресоль)', role: :entresol, group: :entresol, x: cx0.mm, y: ent_side_y0_left.mm, z: ent_side_z0_left.mm, dx: t.mm, dy: ent_d_left.mm, dz: ent_side_h_left.mm }
+          parts << { name: 'Стійка права (антресоль)', role: :entresol, group: :entresol, x: (cx0 + w - t).mm, y: ent_side_y0_right.mm, z: ent_side_z0_right.mm, dx: t.mm, dy: ent_d_right.mm, dz: ent_side_h_right.mm }
 
-          ent_bot_x = ent_bot_inset ? (cx0 + t) : cx0
-          ent_bot_w = ent_bot_inset ? (w - 2.0 * t) : w
-          parts << { name: 'Дно (антресоль)', role: :entresol, group: :entresol, x: ent_bot_x.mm, y: ent_bot_y0.mm, z: ent_z0.mm, dx: ent_bot_w.mm, dy: ent_d_bottom.mm, dz: t.mm }
+          ent_bot_x0 = ent_bot_inset_left ? (cx0 + t) : cx0
+          ent_bot_x1 = ent_bot_inset_right ? (cx0 + w - t) : (cx0 + w)
+          ent_bot_w  = [ent_bot_x1 - ent_bot_x0, 10.0].max
+          parts << { name: 'Дно (антресоль)', role: :entresol, group: :entresol, x: ent_bot_x0.mm, y: ent_bot_y0.mm, z: ent_z0.mm, dx: ent_bot_w.mm, dy: ent_d_bottom.mm, dz: t.mm }
 
-          ent_top_x = ent_top_inset ? (cx0 + t) : cx0
-          ent_top_w = ent_top_inset ? (w - 2.0 * t) : w
-          append_top_horizontal_parts(parts, :entresol, :entresol, 'Кришка (антресоль)', ent_top_x, ent_top_w, ent_top_y0, ent_d_top, ent_z1 - t, t, use_stretchers, stretcher_w)
+          ent_top_x0 = ent_top_inset_left ? (cx0 + t) : cx0
+          ent_top_x1 = ent_top_inset_right ? (cx0 + w - t) : (cx0 + w)
+          ent_top_w  = [ent_top_x1 - ent_top_x0, 10.0].max
+          append_top_horizontal_parts(parts, :entresol, :entresol, 'Кришка (антресоль)', ent_top_x0, ent_top_w, ent_top_y0, ent_d_top, ent_z1 - t, t, use_stretchers, stretcher_w)
 
           ent_horiz_deepest = [ent_bot_y0, ent_top_y0].max
           ent_div_rec       = [ent_horiz_deepest + div_step, ent_safe_y].max
@@ -1530,7 +1605,7 @@ module YoProstirTools
       def parse_facade_cfg(raw)
         return default_facade_config unless raw.is_a?(Hash)
         n = [Helpers.parse_int(raw['num_facades']), 1].max
-        mount = %w[overlay inset inset_sides].include?(raw['mount']) ? raw['mount'] : 'overlay'
+        mount = %w[overlay inset inset_sides inset_left inset_right].include?(raw['mount']) ? raw['mount'] : 'overlay'
         oh = %w[both bottom top].include?(raw['overlay_horiz']) ? raw['overlay_horiz'] : 'both'
         {
           enabled: !!raw['enabled'],
@@ -1815,7 +1890,7 @@ module YoProstirTools
                     <input type="number" id="stretcher_w" value="70" min="20" step="1" oninput="sync()">
                   </div>
                   <div id="horiz_lock_note" class="warn-bar hidden" style="margin-top:4px; margin-bottom:6px;">
-                    Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки фасад вкладений між стійками з накладанням на них.
+                    Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки вибрано вкладання фасаду в стійку з накладанням на дно/кришку.
                   </div>
 
                   <!-- Задня стінка основного корпусу -->
@@ -2229,7 +2304,7 @@ module YoProstirTools
 
                 const fcfg = zone === 'ent' ? fe : fm;
                 let facSafe = carcassY0;
-                if (fcfg && fcfg.enabled && (fcfg.mount === 'inset' || fcfg.mount === 'inset_sides')) {
+                if (fcfg && fcfg.enabled && ['inset', 'inset_sides', 'inset_left', 'inset_right'].includes(fcfg.mount)) {
                   facSafe = carcassY0 + stepMm + (parseFloat(fcfg.thickness) || 18.0) + 2.5;
                 }
 
@@ -2263,11 +2338,12 @@ module YoProstirTools
                 const fm = state.facades_main;
                 const fe = state.facades_ent;
 
-                const mainCovBot = fm.enabled && fm.mount === 'inset_sides' && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'bottom');
-                const mainCovTop = fm.enabled && fm.mount === 'inset_sides' && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'top');
+                const sideInsetMounts = ['inset_sides'];
+                const mainCovBot = fm.enabled && sideInsetMounts.includes(fm.mount) && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'bottom');
+                const mainCovTop = fm.enabled && sideInsetMounts.includes(fm.mount) && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'top');
 
-                const entCovBot = state.entresol_on && fe.enabled && fe.mount === 'inset_sides' && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'bottom');
-                const entCovTop = state.entresol_on && fe.enabled && fe.mount === 'inset_sides' && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'top');
+                const entCovBot = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'bottom');
+                const entCovTop = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'top');
 
                 const lockBottom = mainCovBot || entCovBot;
                 const lockTop    = mainCovTop || entCovTop;
@@ -3029,12 +3105,14 @@ module YoProstirTools
                       <div class="seg">
                         <button class="${cfg.mount === 'overlay' ? 'active' : ''}" onclick="setFacadeField('mount', 'overlay', true)">Накладні</button>
                         <button class="${cfg.mount === 'inset' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset', true)">Вкладні</button>
-                        <button class="${cfg.mount === 'inset_sides' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset_sides', true)" title="Вкладні між стійками, але накладні на дно/кришку">Вкл. між стійками</button>
+                        <button class="${cfg.mount === 'inset_sides' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset_sides', true)" title="Вкладні між стійками, накладні на дно/кришку">Між стійками</button>
+                        <button class="${cfg.mount === 'inset_left' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset_left', true)" title="Вкладений у ліву стійку, накладний на праву та дно/кришку">Вкл. зліва</button>
+                        <button class="${cfg.mount === 'inset_right' ? 'active' : ''}" onclick="setFacadeField('mount', 'inset_right', true)" title="Вкладений у праву стійку, накладний на ліву та дно/кришку">Вкл. справа</button>
                       </div>
                     </div>
                   `;
 
-                  if (cfg.mount === 'inset_sides') {
+                  if (['inset_sides', 'inset_left', 'inset_right'].includes(cfg.mount)) {
                     html += `
                       <div class="row">
                         <label>Накладання по висоті (дно / кришка)</label>
