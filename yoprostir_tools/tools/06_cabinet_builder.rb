@@ -356,7 +356,7 @@ module YoProstirTools
         ft    = fcfg[:thickness].to_f
 
         if mount == 'inset'
-          fy0 = carcass_y0 + step_mm
+          fy0 = carcass_y0
           {
             enabled: true,
             mount: mount,
@@ -369,7 +369,7 @@ module YoProstirTools
             covers_right: false
           }
         elsif %w[inset_sides inset_left inset_right].include?(mount)
-          fy0 = carcass_y0 + step_mm
+          fy0 = carcass_y0
           oh = fcfg[:overlay_horiz].to_s
           {
             enabled: true,
@@ -1141,10 +1141,10 @@ module YoProstirTools
         side_h_right  = [[side_z1_right - side_z0_right, 1.0].max, MAX_PART_LEN].min
 
         # Передній край кожної стійки:
-        # якщо фасад накладається на цю стійку (covers_left / covers_right), стійка ховається за фасад на safe_inner_y,
-        # плюс додатковий уступ 1 мм, якщо до цієї стійки примикає накладне дно чи кришка
-        left_overlay_step  = (!bot_inset_left  || !top_inset_left)  ? step_mm : 0.0
-        right_overlay_step = (!bot_inset_right || !top_inset_right) ? step_mm : 0.0
+        # якщо в цю стійку вкладається фасад (left_side_is_inset_fac / right_side_is_inset_fac), вона завжди стоїть в нулі (carcass_y0);
+        # інакше, якщо на неї накладається дно чи кришка, вона відступає на step_mm
+        left_overlay_step  = (!left_side_is_inset_fac  && (!bot_inset_left  || !top_inset_left))  ? step_mm : 0.0
+        right_overlay_step = (!right_side_is_inset_fac && (!bot_inset_right || !top_inset_right)) ? step_mm : 0.0
 
         side_y0_left_m  = main_fac_info[:covers_left]  ? (main_fac_info[:safe_inner_y] + left_overlay_step)  : (carcass_y0 + left_overlay_step)
         side_y0_right_m = main_fac_info[:covers_right] ? (main_fac_info[:safe_inner_y] + right_overlay_step) : (carcass_y0 + right_overlay_step)
@@ -1161,7 +1161,8 @@ module YoProstirTools
                     main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
                    [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
                  end
 
         any_top_inset = top_inset_left || top_inset_right
@@ -1174,7 +1175,8 @@ module YoProstirTools
                     main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
                  else
                    [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0].max
+                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
+                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
                  end
 
         d_left_m   = [main_binfo[:y1_left] - side_y0_left_m, 10.0].max
@@ -1274,8 +1276,8 @@ module YoProstirTools
           ent_safe_y = ent_fac_info[:safe_inner_y]
           ent_inner_back_y = ent_binfo[:inner_back_y]
 
-          ent_left_ov_step  = (!ent_bot_inset_left  || !ent_top_inset_left)  ? step_mm : 0.0
-          ent_right_ov_step = (!ent_bot_inset_right || !ent_top_inset_right) ? step_mm : 0.0
+          ent_left_ov_step  = (!ent_left_is_inset_fac  && (!ent_bot_inset_left  || !ent_top_inset_left))  ? step_mm : 0.0
+          ent_right_ov_step = (!ent_right_is_inset_fac && (!ent_bot_inset_right || !ent_top_inset_right)) ? step_mm : 0.0
 
           ent_side_y0_left  = ent_fac_info[:covers_left]  ? (ent_safe_y + ent_left_ov_step)  : (carcass_y0 + ent_left_ov_step)
           ent_side_y0_right = ent_fac_info[:covers_right] ? (ent_safe_y + ent_right_ov_step) : (carcass_y0 + ent_right_ov_step)
@@ -1291,7 +1293,8 @@ module YoProstirTools
                           ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
                        else
                          [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0].max
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
+                          (ent_left_is_inset_fac || ent_right_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
                        end
 
           ent_all_top_inset = ent_top_inset_left && ent_top_inset_right
@@ -1304,7 +1307,8 @@ module YoProstirTools
                           ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
                        else
                          [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0].max
+                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
+                          (ent_left_is_inset_fac || ent_right_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
                        end
 
           ent_d_left   = [ent_binfo[:y1_left] - ent_side_y0_left, 10.0].max
@@ -1946,6 +1950,9 @@ module YoProstirTools
                       <button class="preset-btn" onclick="setVal('entresol_h', 500)">500</button>
                       <button class="preset-btn" onclick="setVal('entresol_h', 600)">600</button>
                     </div>
+                    <div id="entresol_back_notice" style="font-size:11.5px; color:#dc2626; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:7px 9px; margin-top:8px; line-height:1.4;">
+                      Матеріал і тип встановлення задньої стінки обрані відповідно до основного корпусу, ви можете змінити тип та матеріал у вкладці <strong>КОНСТРУКЦІЯ</strong>.
+                    </div>
                   </div>
                 </div>
 
@@ -2303,17 +2310,77 @@ module YoProstirTools
                 }
 
                 const fcfg = zone === 'ent' ? fe : fm;
-                let facSafe = carcassY0;
-                if (fcfg && fcfg.enabled && ['inset', 'inset_sides', 'inset_left', 'inset_right'].includes(fcfg.mount)) {
-                  facSafe = carcassY0 + stepMm + (parseFloat(fcfg.thickness) || 18.0) + 2.5;
+                const enabled = !!(fcfg && fcfg.enabled);
+                const mount = enabled ? String(fcfg.mount || 'overlay') : 'none';
+                const ft = enabled ? (parseFloat(fcfg.thickness) || 18.0) : 0.0;
+                const oh = enabled ? String(fcfg.overlay_horiz || 'both') : 'both';
+
+                const isInsetFamily = enabled && ['inset', 'inset_sides', 'inset_left', 'inset_right'].includes(mount);
+                const safeInnerY = isInsetFamily ? (carcassY0 + ft + 2.5) : carcassY0;
+
+                const coversBottom = enabled && ['inset_sides', 'inset_left', 'inset_right'].includes(mount) && (oh === 'both' || oh === 'bottom');
+                const coversTop    = enabled && ['inset_sides', 'inset_left', 'inset_right'].includes(mount) && (oh === 'both' || oh === 'top');
+                const coversLeft   = enabled && (mount === 'inset_right');
+                const coversRight  = enabled && (mount === 'inset_left');
+
+                const leftSideInsetFac  = enabled && ['inset', 'inset_sides', 'inset_left'].includes(mount);
+                const rightSideInsetFac = enabled && ['inset', 'inset_sides', 'inset_right'].includes(mount);
+
+                const baseBotInset = (state.bottom_type === 'inset' || (zone === 'main' && state.plinth_on && state.plinth_mode === 'between'));
+                const baseTopInset = (state.top_type === 'inset');
+
+                const botInsetLeft  = (leftSideInsetFac  && coversBottom) ? true : baseBotInset;
+                const botInsetRight = (rightSideInsetFac && coversBottom) ? true : baseBotInset;
+                const topInsetLeft  = (leftSideInsetFac  && coversTop)    ? true : baseTopInset;
+                const topInsetRight = (rightSideInsetFac && coversTop)    ? true : baseTopInset;
+
+                const leftOverlayStep  = (!leftSideInsetFac  && (!botInsetLeft  || !topInsetLeft))  ? stepMm : 0.0;
+                const rightOverlayStep = (!rightSideInsetFac && (!botInsetRight || !topInsetRight)) ? stepMm : 0.0;
+
+                const sideY0Left  = coversLeft  ? (safeInnerY + leftOverlayStep)  : (carcassY0 + leftOverlayStep);
+                const sideY0Right = coversRight ? (safeInnerY + rightOverlayStep) : (carcassY0 + rightOverlayStep);
+                const deepestSideY0 = Math.max(sideY0Left, sideY0Right);
+
+                const anyBotInset = botInsetLeft || botInsetRight;
+                const allBotInset = botInsetLeft && botInsetRight;
+                let botY0;
+                if (allBotInset) {
+                  botY0 = Math.max(deepestSideY0 + stepMm, coversBottom ? safeInnerY : carcassY0);
+                } else if (anyBotInset) {
+                  botY0 = Math.max(
+                    coversLeft ? safeInnerY : carcassY0,
+                    coversRight ? safeInnerY : carcassY0,
+                    coversBottom ? safeInnerY : carcassY0
+                  );
+                } else {
+                  botY0 = Math.max(
+                    coversLeft ? safeInnerY : carcassY0,
+                    coversRight ? safeInnerY : carcassY0,
+                    (leftSideInsetFac || rightSideInsetFac) ? (carcassY0 + stepMm) : carcassY0
+                  );
                 }
 
-                const botInset = (state.bottom_type === 'inset' || (zone === 'main' && state.plinth_on && state.plinth_mode === 'between'));
-                const topInset = (state.top_type === 'inset');
-                const sideY0 = carcassY0 + ((!botInset || !topInset) ? stepMm : 0.0);
-                const horizY0 = (botInset || topInset) ? (sideY0 + stepMm) : carcassY0;
+                const anyTopInset = topInsetLeft || topInsetRight;
+                const allTopInset = topInsetLeft && topInsetRight;
+                let topY0;
+                if (allTopInset) {
+                  topY0 = Math.max(deepestSideY0 + stepMm, coversTop ? safeInnerY : carcassY0);
+                } else if (anyTopInset) {
+                  topY0 = Math.max(
+                    coversLeft ? safeInnerY : carcassY0,
+                    coversRight ? safeInnerY : carcassY0,
+                    coversTop ? safeInnerY : carcassY0
+                  );
+                } else {
+                  topY0 = Math.max(
+                    coversLeft ? safeInnerY : carcassY0,
+                    coversRight ? safeInnerY : carcassY0,
+                    (leftSideInsetFac || rightSideInsetFac) ? (carcassY0 + stepMm) : carcassY0
+                  );
+                }
 
-                return Math.max(facSafe, horizY0);
+                const horizDeepest = Math.max(botY0, topY0);
+                return Math.max(horizDeepest, safeInnerY);
               }
 
               function getMainInnerBackYJS() {
@@ -2502,6 +2569,9 @@ module YoProstirTools
 
               function setToggle(key, on, boxId, btn) {
                 state[key] = on;
+                if (key === 'entresol_on' && on) {
+                  state.back_ent = Object.assign({}, state.back_main);
+                }
                 Array.from(btn.parentElement.children).forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 document.getElementById(boxId).classList.toggle('hidden', !on);
@@ -3214,9 +3284,33 @@ module YoProstirTools
                 sync();
               }
 
+              function applyDefaultFacadeGaps(cfg) {
+                const m = cfg.mount || 'overlay';
+                const oh = cfg.overlay_horiz || 'both';
+                if (m === 'overlay') {
+                  cfg.gap_left = 1.5;
+                  cfg.gap_right = 1.5;
+                  cfg.gap_top = 1.5;
+                  cfg.gap_bottom = 1.5;
+                } else if (m === 'inset') {
+                  cfg.gap_left = 3.0;
+                  cfg.gap_right = 3.0;
+                  cfg.gap_top = 3.0;
+                  cfg.gap_bottom = 3.0;
+                } else {
+                  cfg.gap_left  = (m === 'inset_sides' || m === 'inset_left')  ? 3.0 : 1.5;
+                  cfg.gap_right = (m === 'inset_sides' || m === 'inset_right') ? 3.0 : 1.5;
+                  cfg.gap_top    = (oh === 'both' || oh === 'top')    ? 1.5 : 3.0;
+                  cfg.gap_bottom = (oh === 'both' || oh === 'bottom') ? 1.5 : 3.0;
+                }
+              }
+
               function setFacadeField(field, val, rerender = false) {
                 const zKey = state.active_facade_zone === 'ent' ? 'facades_ent' : 'facades_main';
                 state[zKey][field] = val;
+                if (field === 'mount' || field === 'overlay_horiz') {
+                  applyDefaultFacadeGaps(state[zKey]);
+                }
                 enforcePartLimits();
                 if (rerender) renderFacadeZone();
                 renderDrawerModule();
