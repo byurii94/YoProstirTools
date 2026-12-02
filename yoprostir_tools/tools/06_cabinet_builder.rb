@@ -89,7 +89,8 @@ module YoProstirTools
 
       def default_back_config
         {
-          mode: 'hdf_overlay', # 'hdf_overlay' | 'hdf_inset' | 'dsp_overlay' | 'dsp_inset'
+          mode: 'hdf_overlay', # 'hdf_overlay' | 'hdf_inset' | 'hdf_groove' | 'dsp_overlay' | 'dsp_inset'
+          groove_setback: 15.0,
           split_h: false,
           rebate_left: true,
           rebate_right: true,
@@ -423,10 +424,11 @@ module YoProstirTools
 
       def analyze_back_geometry(back_cfg, total_d, board_t, hdf_t, step_mm)
         mode = (back_cfg && back_cfg[:mode]).to_s
-        mode = 'hdf_overlay' unless %w[hdf_overlay hdf_inset dsp_overlay dsp_inset].include?(mode)
+        mode = 'hdf_overlay' unless %w[hdf_overlay hdf_inset hdf_groove dsp_overlay dsp_inset].include?(mode)
 
-        rebate_depth = 3.2
-        rebate_in    = 9.0
+        rebate_depth   = 3.2
+        rebate_in      = 9.0
+        groove_setback = [(back_cfg && back_cfg[:groove_setback]).to_f, 0.0].max
 
         case mode
         when 'hdf_overlay'
@@ -443,6 +445,7 @@ module YoProstirTools
           }
         when 'hdf_inset'
           carcass_back = total_d
+          inner_y = carcass_back - rebate_depth
           rl = back_cfg[:rebate_left]
           rr = back_cfg[:rebate_right]
           rb = back_cfg[:rebate_bottom]
@@ -450,11 +453,29 @@ module YoProstirTools
           {
             mode: mode,
             carcass_back: carcass_back,
-            inner_back_y: carcass_back - rebate_depth,
-            y1_left:   rl ? carcass_back : (carcass_back - rebate_depth),
-            y1_right:  rr ? carcass_back : (carcass_back - rebate_depth),
-            y1_bottom: rb ? carcass_back : (carcass_back - rebate_depth),
-            y1_top:    rt ? carcass_back : (carcass_back - rebate_depth),
+            inner_back_y: inner_y,
+            y1_left:   rl ? carcass_back : inner_y,
+            y1_right:  rr ? carcass_back : inner_y,
+            y1_bottom: rb ? carcass_back : inner_y,
+            y1_top:    rt ? carcass_back : inner_y,
+            rebate_in: rebate_in
+          }
+        when 'hdf_groove'
+          carcass_back = total_d
+          back_plane = carcass_back - groove_setback
+          inner_y    = back_plane - hdf_t
+          rl = back_cfg[:rebate_left]
+          rr = back_cfg[:rebate_right]
+          rb = back_cfg[:rebate_bottom]
+          rt = back_cfg[:rebate_top]
+          {
+            mode: mode,
+            carcass_back: carcass_back,
+            inner_back_y: inner_y,
+            y1_left:   rl ? carcass_back : inner_y,
+            y1_right:  rr ? carcass_back : inner_y,
+            y1_bottom: rb ? carcass_back : inner_y,
+            y1_top:    rt ? carcass_back : inner_y,
             rebate_in: rebate_in
           }
         when 'dsp_overlay'
@@ -503,9 +524,9 @@ module YoProstirTools
           by = binfo[:carcass_back]
           bthick = hdf_t
         when 'hdf_inset'
-          x_left  = back_cfg[:rebate_left]   ? (cx0 + board_t - rebate_in)     : (cx0 + gap)
-          x_right = back_cfg[:rebate_right]  ? (cx0 + w - board_t + rebate_in) : (cx0 + w - gap)
-          z_bot   = back_cfg[:rebate_bottom] ? (z0 + board_t - rebate_in)      : (z0 + gap)
+          x_left  = back_cfg[:rebate_left]   ? (cx0 + board_t - rebate_in)         : (cx0 + gap)
+          x_right = back_cfg[:rebate_right]  ? (cx0 + w - board_t + rebate_in)     : (cx0 + w - gap)
+          z_bot   = back_cfg[:rebate_bottom] ? (z0 + board_t - rebate_in)          : (z0 + gap)
           z_top   = back_cfg[:rebate_top]    ? (z0 + zone_h - board_t + rebate_in) : (z0 + zone_h - gap)
 
           bx = x_left
@@ -513,6 +534,18 @@ module YoProstirTools
           bw = [x_right - x_left, 1.0].max
           bh = [z_top - z_bot, 1.0].max
           by = binfo[:carcass_back] - rebate_depth
+          bthick = hdf_t
+        when 'hdf_groove'
+          x_left  = back_cfg[:rebate_left]   ? (cx0 + board_t - rebate_in)         : (cx0 + gap)
+          x_right = back_cfg[:rebate_right]  ? (cx0 + w - board_t + rebate_in)     : (cx0 + w - gap)
+          z_bot   = back_cfg[:rebate_bottom] ? (z0 + board_t - rebate_in)          : (z0 + gap)
+          z_top   = back_cfg[:rebate_top]    ? (z0 + zone_h - board_t + rebate_in) : (z0 + zone_h - gap)
+
+          bx = x_left
+          bz = z_bot
+          bw = [x_right - x_left, 1.0].max
+          bh = [z_top - z_bot, 1.0].max
+          by = binfo[:inner_back_y]
           bthick = hdf_t
         when 'dsp_overlay'
           bx = cx0
@@ -1425,9 +1458,11 @@ module YoProstirTools
       def parse_back_cfg(raw)
         return default_back_config unless raw.is_a?(Hash)
         mode = raw['mode'].to_s
-        mode = 'hdf_overlay' unless %w[hdf_overlay hdf_inset dsp_overlay dsp_inset].include?(mode)
+        mode = 'hdf_overlay' unless %w[hdf_overlay hdf_inset hdf_groove dsp_overlay dsp_inset].include?(mode)
+        setback = raw.key?('groove_setback') ? [Helpers.parse_float(raw['groove_setback']), 0.0].max : 15.0
         {
           mode: mode,
+          groove_setback: setback,
           split_h: !!raw['split_h'],
           rebate_left: !!raw['rebate_left'],
           rebate_right: !!raw['rebate_right'],
@@ -1740,7 +1775,7 @@ module YoProstirTools
                     <label>Товщина ДСП / ХДФ (мм)</label>
                     <div style="display:flex; gap:6px;">
                       <input type="number" id="thickness" value="18" step="0.5" style="width:62px;" oninput="onDimChange()">
-                      <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="sync()">
+                      <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="onDimChange()">
                     </div>
                   </div>
                   <div class="row" style="margin-top:8px;">
@@ -1942,6 +1977,7 @@ module YoProstirTools
                 top_stretchers: false,
                 back_main: {
                   mode: 'hdf_overlay',
+                  groove_setback: 15,
                   split_h: false,
                   rebate_left: true,
                   rebate_right: true,
@@ -1950,6 +1986,7 @@ module YoProstirTools
                 },
                 back_ent: {
                   mode: 'hdf_overlay',
+                  groove_setback: 15,
                   split_h: false,
                   rebate_left: true,
                   rebate_right: true,
@@ -2046,21 +2083,38 @@ module YoProstirTools
                 const el = document.getElementById(containerId);
                 if (!el) return;
 
+                const hdfT = parseFloat(document.getElementById('hdf_thick').value) || 3;
+
                 let html = `
                   <div class="row">
                     <label>${labelTitle}</label>
                     <div class="seg">
                       <button class="${cfg.mode === 'hdf_overlay' ? 'active' : ''}" onclick="setBackMode('${zoneKey}', 'hdf_overlay')">ХДФ накл.</button>
                       <button class="${cfg.mode === 'hdf_inset' ? 'active' : ''}" onclick="setBackMode('${zoneKey}', 'hdf_inset')">ХДФ чверть</button>
+                      <button class="${cfg.mode === 'hdf_groove' ? 'active' : ''}" onclick="setBackMode('${zoneKey}', 'hdf_groove')">ХДФ паз</button>
                       <button class="${cfg.mode === 'dsp_overlay' ? 'active' : ''}" onclick="setBackMode('${zoneKey}', 'dsp_overlay')">ДСП накл.</button>
                       <button class="${cfg.mode === 'dsp_inset' ? 'active' : ''}" onclick="setBackMode('${zoneKey}', 'dsp_inset')">ДСП вкл.</button>
                     </div>
                   </div>
                 `;
 
-                if (cfg.mode === 'hdf_inset') {
+                if (cfg.mode === 'hdf_groove') {
                   html += `
-                    <div style="font-size:11px; color:#475569; margin-top:4px;">Сторони в чверть (3.2 мм; без галочки — деталь коротша на 3.2 мм):</div>
+                    <div class="row" style="margin-top:6px;">
+                      <label>Втоплення до задньої площини ХДФ (мм)</label>
+                      <input type="number" min="0" step="0.5" value="${cfg.groove_setback}" style="width:75px;" oninput="setBackGrooveSetback('${zoneKey}', this.value)">
+                    </div>
+                  `;
+                }
+
+                if (cfg.mode === 'hdf_inset' || cfg.mode === 'hdf_groove') {
+                  const sb = cfg.groove_setback;
+                  const totalShort = Math.round((sb + hdfT) * 10) / 10;
+                  const hint = cfg.mode === 'hdf_groove'
+                    ? `Сторони з пазом (відступ ${sb} мм; без галочки — деталь під ХДФ коротша на ${totalShort} мм):`
+                    : `Сторони в чверть (3.2 мм; без галочки — деталь коротша на ${hdfT} мм):`;
+                  html += `
+                    <div style="font-size:11px; color:#475569; margin-top:4px;">${hint}</div>
                     <div class="rebate-grid">
                       <label class="chk"><input type="checkbox" ${cfg.rebate_left ? 'checked' : ''} onchange="setBackFlag('${zoneKey}', 'rebate_left', this.checked)"> Ліва стійка</label>
                       <label class="chk"><input type="checkbox" ${cfg.rebate_right ? 'checked' : ''} onchange="setBackFlag('${zoneKey}', 'rebate_right', this.checked)"> Права стійка</label>
@@ -2097,6 +2151,14 @@ module YoProstirTools
 
               function setBackMode(zoneKey, mode) {
                 state[zoneKey].mode = mode;
+                renderAllBackBlocks();
+                renderDrawerModule();
+                sync();
+              }
+
+              function setBackGrooveSetback(zoneKey, val) {
+                const parsed = parseFloat(val);
+                state[zoneKey].groove_setback = (!isNaN(parsed) && parsed >= 0) ? parsed : 15;
                 renderAllBackBlocks();
                 renderDrawerModule();
                 sync();
@@ -2188,6 +2250,11 @@ module YoProstirTools
 
                 if (mode === 'hdf_overlay') return totalD - hdfT;
                 if (mode === 'hdf_inset') return totalD - 3.2;
+                if (mode === 'hdf_groove') {
+                  const sb = parseFloat(state.back_main.groove_setback);
+                  const setback = (!isNaN(sb) && sb >= 0) ? sb : 15.0;
+                  return totalD - setback - hdfT;
+                }
                 if (mode === 'dsp_overlay') return totalD - boardT;
                 return totalD - stepMm - boardT;
               }
