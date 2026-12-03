@@ -47,8 +47,8 @@ module YoProstirTools
         {
           enabled: false,
           mount: 'overlay',        # 'overlay' | 'inset' | 'inset_sides' | 'inset_left' | 'inset_right'
-          overlay_horiz: 'both',   # 'both' | 'bottom' | 'top' (коли mount у inset_sides / inset_left / inset_right)
-          direction: 'Width',      # 'Width' | 'Height'
+          overlay_horiz: 'both',   # 'both' | 'bottom' | 'top'
+          direction: 'Width',
           thickness: 18.0,
           num_facades: 2,
           gap_between: 3.0,
@@ -61,12 +61,12 @@ module YoProstirTools
         }
       end
 
-      def default_drawer_module_cfg
+      def default_section_drawer_cfg(active_by_default = false)
         {
-          enabled: false,
-          section_idx: 0,
+          enabled: active_by_default,
           z_start: 0.0,
           z_top: 800.0,
+          full_height: false,          # true = на всю висоту корпусу (для накладних за замовчуванням зручно)
           has_left: true,
           has_right: true,
           has_top: true,
@@ -75,15 +75,36 @@ module YoProstirTools
           side_right_t: 18.0,
           front_recess: 100.0,
           num_drawers: 4,
-          opening_system: 'handle',  # 'handle' (30 мм за фасад) | 'tip_on' (3.0 мм)
+          opening_system: 'handle',    # 'handle' (30 мм за фасад) | 'tip_on' (3.0 мм)
           gap_between: 30.0,
           gap_top: 30.0,
           gap_bottom: 3.0,
-          nl_mode: 'auto',           # 'auto' | '500' | '450' | '400' | '350' | '300' | '250'
+          nl_mode: 'auto',             # 'auto' | '550' | '500' | '450' | '400' | '350' | '300' | '270' | '250'
+          box_side_h: nil,             # nil = авто; число > 0 = ручна висота боковини (задня стінка підв'язана)
+          fixed_sizes: [nil, nil, nil, nil]
+        }
+      end
+
+      def default_drawer_module_cfg
+        {
+          enabled: false,
+          drawer_mount: 'inset',       # 'inset' (внутрішні) | 'overlay' (накладні на корпус)
+          overlay_mode: 'overlay',     # 'overlay' | 'inset_sides' | 'inset_left' | 'inset_right'
+          overlay_horiz: 'both',       # 'both' | 'bottom' | 'top'
+          overlay_system: 'blumotion', # 'blumotion' (2.5 мм) | 'tip_on' (3.5 мм)
+          ov_gap_left: 1.5,
+          ov_gap_right: 1.5,
+          ov_gap_top: 1.5,
+          ov_gap_bottom: 1.5,
           box_dsp_t: 18.0,
           bottom_t: 18.0,
           facade_t: 18.0,
-          side_gap_lr: 3.0
+          side_gap_lr: 3.0,
+          sections: [
+            default_section_drawer_cfg(true),
+            default_section_drawer_cfg(false),
+            default_section_drawer_cfg(false)
+          ]
         }
       end
 
@@ -337,8 +358,65 @@ module YoProstirTools
         result
       end
 
-      def analyze_zone_facade_intrusion(fcfg, step_mm, carcass_y0)
-        unless fcfg && fcfg[:enabled]
+      # -----------------------------------------------------------------------
+      # УНІФІКОВАНА ЛОГІКА ПОСАДКИ ФАСАДІВ ТА НАКЛАДНИХ ШУХЛЯД
+      # -----------------------------------------------------------------------
+      def resolve_front_opening(mount, overlay_horiz, base_x0, base_w, base_z0, base_h, t_board, inset_z0 = nil)
+        actual_in_z0 = inset_z0.nil? ? (base_z0 + t_board) : inset_z0
+        zone_top_in  = base_z0 + base_h - t_board
+        m = mount.to_s
+
+        if m == 'inset'
+          {
+            x0: base_x0 + t_board,
+            w:  base_w - 2.0 * t_board,
+            z0: actual_in_z0,
+            h:  zone_top_in - actual_in_z0
+          }
+        elsif %w[inset_sides inset_left inset_right].include?(m)
+          case m
+          when 'inset_sides'
+            zx0 = base_x0 + t_board
+            zw  = base_w - 2.0 * t_board
+          when 'inset_left'
+            zx0 = base_x0 + t_board
+            zw  = base_w - t_board
+          else
+            zx0 = base_x0
+            zw  = base_w - t_board
+          end
+          oh = (m == 'inset_sides') ? overlay_horiz.to_s : 'both'
+          cov_bot = %w[both bottom].include?(oh)
+          cov_top = %w[both top].include?(oh)
+          zz0 = cov_bot ? base_z0 : actual_in_z0
+          zz1 = cov_top ? (base_z0 + base_h) : zone_top_in
+          {
+            x0: zx0,
+            w:  zw,
+            z0: zz0,
+            h:  zz1 - zz0
+          }
+        else
+          {
+            x0: base_x0,
+            w:  base_w,
+            z0: base_z0,
+            h:  base_h
+          }
+        end
+      end
+
+      def drawer_module_has_any_active_section?(dm_cfg, num_sections)
+        return false unless dm_cfg && dm_cfg[:enabled]
+        secs = Array(dm_cfg[:sections])
+        num_sections.times.any? { |idx| secs[idx] && secs[idx][:enabled] }
+      end
+
+      def analyze_zone_facade_intrusion(fcfg, carcass_y0, dm_cfg = nil, num_sections = 1)
+        has_fac = fcfg && fcfg[:enabled]
+        has_dm  = dm_cfg && dm_cfg[:enabled] && dm_cfg[:drawer_mount].to_s == 'overlay' && drawer_module_has_any_active_section?(dm_cfg, num_sections)
+
+        unless has_fac || has_dm
           return {
             enabled: false,
             mount: 'none',
@@ -352,31 +430,37 @@ module YoProstirTools
           }
         end
 
-        mount = fcfg[:mount].to_s
-        ft    = fcfg[:thickness].to_f
+        if has_fac
+          mount = fcfg[:mount].to_s
+          ft    = fcfg[:thickness].to_f
+          oh    = (mount == 'inset_sides') ? fcfg[:overlay_horiz].to_s : 'both'
+          gap   = 2.5
+        else
+          mount = dm_cfg[:overlay_mode].to_s
+          ft    = dm_cfg[:facade_t].to_f
+          oh    = (mount == 'inset_sides') ? dm_cfg[:overlay_horiz].to_s : 'both'
+          gap   = (dm_cfg[:overlay_system].to_s == 'tip_on') ? 3.5 : 2.5
+        end
 
         if mount == 'inset'
-          fy0 = carcass_y0
           {
             enabled: true,
             mount: mount,
             thickness: ft,
-            fy0: fy0,
-            safe_inner_y: fy0 + ft + 2.5,
+            fy0: carcass_y0,
+            safe_inner_y: carcass_y0 + ft + gap,
             covers_bottom: false,
             covers_top: false,
             covers_left: false,
             covers_right: false
           }
         elsif %w[inset_sides inset_left inset_right].include?(mount)
-          fy0 = carcass_y0
-          oh = fcfg[:overlay_horiz].to_s
           {
             enabled: true,
             mount: mount,
             thickness: ft,
-            fy0: fy0,
-            safe_inner_y: fy0 + ft + 2.5,
+            fy0: carcass_y0,
+            safe_inner_y: carcass_y0 + ft + gap,
             covers_bottom: %w[both bottom].include?(oh),
             covers_top: %w[both top].include?(oh),
             covers_left: (mount == 'inset_right'),
@@ -387,7 +471,7 @@ module YoProstirTools
             enabled: true,
             mount: 'overlay',
             thickness: ft,
-            fy0: carcass_y0 - (ft + 2.5),
+            fy0: carcass_y0 - (ft + gap),
             safe_inner_y: carcass_y0,
             covers_bottom: false,
             covers_top: false,
@@ -395,6 +479,67 @@ module YoProstirTools
             covers_right: false
           }
         end
+      end
+
+      def compute_zone_carcass_front_geometry(fac_info, base_bot_inset, base_top_inset, carcass_y0, step_mm)
+        left_side_is_inset_fac  = fac_info[:enabled] && %w[inset inset_sides inset_left].include?(fac_info[:mount])
+        right_side_is_inset_fac = fac_info[:enabled] && %w[inset inset_sides inset_right].include?(fac_info[:mount])
+
+        bot_inset_left  = (left_side_is_inset_fac  && fac_info[:covers_bottom]) ? true : base_bot_inset
+        bot_inset_right = (right_side_is_inset_fac && fac_info[:covers_bottom]) ? true : base_bot_inset
+
+        top_inset_left  = (left_side_is_inset_fac  && fac_info[:covers_top]) ? true : base_top_inset
+        top_inset_right = (right_side_is_inset_fac && fac_info[:covers_top]) ? true : base_top_inset
+
+        left_overlay_step  = (!left_side_is_inset_fac  && (!bot_inset_left  || !top_inset_left))  ? step_mm : 0.0
+        right_overlay_step = (!right_side_is_inset_fac && (!bot_inset_right || !top_inset_right)) ? step_mm : 0.0
+
+        safe_y = fac_info[:safe_inner_y]
+        side_y0_left  = fac_info[:covers_left]  ? (safe_y + left_overlay_step)  : (carcass_y0 + left_overlay_step)
+        side_y0_right = fac_info[:covers_right] ? (safe_y + right_overlay_step) : (carcass_y0 + right_overlay_step)
+        deepest_side_y0 = [side_y0_left, side_y0_right].max
+
+        any_bot_inset = bot_inset_left || bot_inset_right
+        all_bot_inset = bot_inset_left && bot_inset_right
+        bot_y0 = if all_bot_inset
+                   [deepest_side_y0 + step_mm, fac_info[:covers_bottom] ? safe_y : carcass_y0].max
+                 elsif any_bot_inset
+                   [fac_info[:covers_left] ? safe_y : carcass_y0,
+                    fac_info[:covers_right] ? safe_y : carcass_y0,
+                    fac_info[:covers_bottom] ? safe_y : carcass_y0].max
+                 else
+                   [fac_info[:covers_left] ? safe_y : carcass_y0,
+                    fac_info[:covers_right] ? safe_y : carcass_y0,
+                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
+                 end
+
+        any_top_inset = top_inset_left || top_inset_right
+        all_top_inset = top_inset_left && top_inset_right
+        top_y0 = if all_top_inset
+                   [deepest_side_y0 + step_mm, fac_info[:covers_top] ? safe_y : carcass_y0].max
+                 elsif any_top_inset
+                   [fac_info[:covers_left] ? safe_y : carcass_y0,
+                    fac_info[:covers_right] ? safe_y : carcass_y0,
+                    fac_info[:covers_top] ? safe_y : carcass_y0].max
+                 else
+                   [fac_info[:covers_left] ? safe_y : carcass_y0,
+                    fac_info[:covers_right] ? safe_y : carcass_y0,
+                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
+                 end
+
+        {
+          bot_inset_left: bot_inset_left,
+          bot_inset_right: bot_inset_right,
+          top_inset_left: top_inset_left,
+          top_inset_right: top_inset_right,
+          side_y0_left: side_y0_left,
+          side_y0_right: side_y0_right,
+          deepest_side_y0: deepest_side_y0,
+          bot_y0: bot_y0,
+          top_y0: top_y0,
+          horiz_deepest: [bot_y0, top_y0].max,
+          safe_inner_y: safe_y
+        }
       end
 
       # -----------------------------------------------------------------------
@@ -606,7 +751,7 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 2. РОЗРАХУНОК МОДУЛЯ ВНУТРІШНІХ ШУХЛЯД (BLUM TANDEM)
+      # 2. РОЗРАХУНОК МОДУЛЯ ШУХЛЯД ПО СЕКЦІЯХ (BLUM TANDEM: ВНУТРІШНІ ТА НАКЛАДНІ)
       # -----------------------------------------------------------------------
       def add_frame_post_parts(out, base_label, x0, total_t, board_t, y0, depth, z0, height)
         return if total_t <= 0.1 || height <= 1.0 || depth <= 10.0
@@ -637,47 +782,51 @@ module YoProstirTools
         end
       end
 
-      def build_drawer_module(cfg, sections_x, chamber_z0, chamber_z1, inner_back_y, board_t, step_mm = 0.0, chamber_front_y = 0.0)
-        return { parts: [], bounds_by_section: {} } unless cfg[:enabled]
+      def build_single_section_drawers(cfg, scfg, sec_idx, num_sections, sections_x, chamber_z0, chamber_z1, inner_back_y, board_t, step_mm, chamber_front_y, carcass_ctx)
+        return { parts: [], bounds: nil } unless scfg && scfg[:enabled]
 
-        sec_idx = [[cfg[:section_idx].to_i, 0].max, sections_x.length - 1].min
         sx0, sx1 = sections_x[sec_idx]
         sec_w = sx1 - sx0
-        return { parts: [], bounds_by_section: {} } if sec_w <= 60.0
+        return { parts: [], bounds: nil } if sec_w <= 60.0
+
+        is_overlay  = (cfg[:drawer_mount].to_s == 'overlay')
+        full_height = is_overlay && !!scfg[:full_height]
 
         chamber_h = chamber_z1 - chamber_z0
-        z_start_rel = [cfg[:z_start].to_f, 0.0].max
-        z_top_rel   = [cfg[:z_top].to_f, chamber_h].min
+        z_start_rel = full_height ? 0.0 : [[scfg[:z_start].to_f, 0.0].max, chamber_h].min
+        z_top_rel   = full_height ? chamber_h : [[scfg[:z_top].to_f, 50.0].max, chamber_h].min
         mod_h = z_top_rel - z_start_rel
-        return { parts: [], bounds_by_section: {} } if mod_h <= board_t + 40.0
+        return { parts: [], bounds: nil } if mod_h <= board_t + 40.0
 
         mod_z0 = chamber_z0 + z_start_rel
         mod_z1 = chamber_z0 + z_top_rel
 
-        has_left   = !!cfg[:has_left]
-        has_right  = !!cfg[:has_right]
-        has_top    = !!cfg[:has_top]
-        has_bottom = !!cfg[:has_bottom]
+        has_left   = !!scfg[:has_left]
+        has_right  = !!scfg[:has_right]
+        has_top    = !!scfg[:has_top]
+        has_bottom = !!scfg[:has_bottom]
 
-        left_t  = has_left  ? [cfg[:side_left_t].to_f, 0.0].max : 0.0
-        right_t = has_right ? [cfg[:side_right_t].to_f, 0.0].max : 0.0
+        left_t  = has_left  ? [scfg[:side_left_t].to_f, 0.0].max : 0.0
+        right_t = has_right ? [scfg[:side_right_t].to_f, 0.0].max : 0.0
 
         lw = sec_w - left_t - right_t
-        return { parts: [], bounds_by_section: {} } if lw <= 60.0
+        return { parts: [], bounds: nil } if lw <= 60.0
 
-        recess = [cfg[:front_recess].to_f, 0.0].max
+        recess = is_overlay ? 0.0 : [scfg[:front_recess].to_f, 0.0].max
         mod_y0 = chamber_front_y + recess
         mod_depth = inner_back_y - mod_y0
-        return { parts: [], bounds_by_section: {} } if mod_depth <= 150.0
+        return { parts: [], bounds: nil } if mod_depth <= 150.0
 
         out = []
+        sec_suffix = num_sections > 1 ? " (секц. #{sec_idx + 1})" : ''
+        sec_prefix = num_sections > 1 ? "С#{sec_idx + 1} • " : ''
 
         cap_z0 = has_top ? (mod_z1 - board_t) : mod_z1
         bot_z1 = has_bottom ? (mod_z0 + board_t) : mod_z0
 
         if has_top
           out << {
-            name: 'Кришка модуля шухляд',
+            name: "Кришка модуля шухляд#{sec_suffix}",
             role: :drawer_frame,
             group: :drawers,
             x: sx0.mm, y: mod_y0.mm, z: cap_z0.mm,
@@ -687,7 +836,7 @@ module YoProstirTools
 
         if has_bottom
           out << {
-            name: 'Дно модуля шухляд',
+            name: "Дно модуля шухляд#{sec_suffix}",
             role: :drawer_frame,
             group: :drawers,
             x: sx0.mm, y: mod_y0.mm, z: mod_z0.mm,
@@ -699,81 +848,130 @@ module YoProstirTools
         post_y0    = mod_y0 + ((has_top || has_bottom) ? step_mm : 0.0)
         post_depth = [inner_back_y - post_y0, 10.0].max
         if has_left && left_t > 0.1
-          add_frame_post_parts(out, 'Стійка модуля шухляд (ліва)', sx0, left_t, board_t, post_y0, post_depth, bot_z1, post_h)
+          add_frame_post_parts(out, "Стійка модуля шухляд (ліва)#{sec_suffix}", sx0, left_t, board_t, post_y0, post_depth, bot_z1, post_h)
         end
         if has_right && right_t > 0.1
-          add_frame_post_parts(out, 'Стійка модуля шухляд (права)', sx1 - right_t, right_t, board_t, post_y0, post_depth, bot_z1, post_h)
+          add_frame_post_parts(out, "Стійка модуля шухляд (права)#{sec_suffix}", sx1 - right_t, right_t, board_t, post_y0, post_depth, bot_z1, post_h)
         end
 
-        n = [[cfg[:num_drawers].to_i, 1].max, 12].min
-        opening_h = cap_z0 - bot_z1
-
-        g_between = [cfg[:gap_between].to_f, 0.0].max
-        g_top     = [cfg[:gap_top].to_f, 0.0].max
-        g_bot     = [cfg[:gap_bottom].to_f, 0.0].max
-
-        net_fac_h = opening_h - g_bot - g_top - (n - 1) * g_between
-        bounds = { sec_idx => { z0: mod_z0, z1: mod_z1 } }
-        return { parts: out, bounds_by_section: bounds } if net_fac_h <= n * 35.0
-
-        fac_h = net_fac_h / n.to_f
-
-        box_dsp_t   = [cfg[:box_dsp_t].to_f, 12.0].max
-        bottom_t    = [cfg[:bottom_t].to_f, 3.0].max
-        facade_t    = [cfg[:facade_t].to_f, 10.0].max
-        side_gap_lr = [cfg[:side_gap_lr].to_f, 0.0].max
+        n = [[scfg[:num_drawers].to_i, 1].max, 12].min
+        box_dsp_t = [cfg[:box_dsp_t].to_f, 12.0].max
+        bottom_t  = [cfg[:bottom_t].to_f, 3.0].max
+        facade_t  = [cfg[:facade_t].to_f, 10.0].max
 
         skw = lw - 49.0
         box_w = skw + 2.0 * box_dsp_t
-        return { parts: out, bounds_by_section: bounds } if skw <= 20.0
+        bounds = { z0: mod_z0, z1: mod_z1 }
+        return { parts: out, bounds: bounds } if skw <= 20.0
 
-        has_any_post = (has_left && left_t > 0.1) || (has_right && right_t > 0.1)
-        fac_y0 = post_y0 + (has_any_post ? step_mm : 0.0)
-        avail_box_d = inner_back_y - fac_y0 - facade_t - 5.0
+        g_between   = [scfg[:gap_between].to_f, 0.0].max
+        fixed_sizes = Array(scfg[:fixed_sizes])
 
-        nl = if cfg[:nl_mode].to_s == 'auto'
+        bottom_drop    = 12.0
+        facade_bot_off = 27.5
+        facade_top_off = 30.0
+
+        if is_overlay
+          # --- НАКЛАДНИЙ РЕЖИМ ПО СЕКЦІЇ ---
+          cx0        = carcass_ctx[:cx0].to_f
+          cw         = carcass_ctx[:w].to_f
+          carcass_z1 = carcass_ctx[:carcass_z1].to_f
+          inset_z0   = carcass_ctx[:inset_z0].to_f
+          fac_y0     = carcass_ctx[:fy0].to_f
+
+          opening = resolve_front_opening(
+            cfg[:overlay_mode], cfg[:overlay_horiz],
+            cx0, cw, 0.0, carcass_z1, board_t, inset_z0
+          )
+
+          g_left  = [cfg[:ov_gap_left].to_f, 0.0].max
+          g_right = [cfg[:ov_gap_right].to_f, 0.0].max
+          g_top   = [cfg[:ov_gap_top].to_f, 0.0].max
+          g_bot   = [cfg[:ov_gap_bottom].to_f, 0.0].max
+
+          half_seam = g_between * 0.5
+          fac_x0 = (sec_idx == 0) ? (opening[:x0] + g_left) : (sx0 - board_t * 0.5 + half_seam)
+          fac_x1 = (sec_idx == num_sections - 1) ? (opening[:x0] + opening[:w] - g_right) : (sx1 + board_t * 0.5 - half_seam)
+          fac_w  = fac_x1 - fac_x0
+          return { parts: out, bounds: bounds } if fac_w <= 10.0
+
+          zone_z0 = (z_start_rel <= 0.1) ? (opening[:z0] + g_bot) : (mod_z0 + 1.5)
+          zone_z1 = ((chamber_h - z_top_rel) <= 0.1) ? (opening[:z0] + opening[:h] - g_top) : (mod_z1 - 1.5)
+
+          avail_fac_h = zone_z1 - zone_z0
+          fac_heights = calculate_segment_sizes(avail_fac_h, n, g_between, fixed_sizes)
+          return { parts: out, bounds: bounds } unless fac_heights
+          return { parts: out, bounds: bounds } if fac_heights.min <= 35.0
+
+          cur_fac_z0 = zone_z0
+          box_y0 = fac_y0 + facade_t
+        else
+          # --- ВНУТРІШНІЙ (ВКЛАДНИЙ) РЕЖИМ ПО СЕКЦІЇ ---
+          opening_h = cap_z0 - bot_z1
+          g_top = [scfg[:gap_top].to_f, 0.0].max
+          g_bot = [scfg[:gap_bottom].to_f, 0.0].max
+
+          avail_fac_h = opening_h - g_bot - g_top
+          fac_heights = calculate_segment_sizes(avail_fac_h, n, g_between, fixed_sizes)
+          return { parts: out, bounds: bounds } unless fac_heights
+          return { parts: out, bounds: bounds } if fac_heights.min <= 35.0
+
+          side_gap_lr = [cfg[:side_gap_lr].to_f, 0.0].max
+          has_any_post = (has_left && left_t > 0.1) || (has_right && right_t > 0.1)
+
+          fac_y0 = post_y0 + (has_any_post ? step_mm : 0.0)
+          opening_x0 = sx0 + left_t
+          fac_w  = lw - 2.0 * side_gap_lr
+          fac_x0 = opening_x0 + side_gap_lr
+          cur_fac_z0 = bot_z1 + g_bot
+          box_y0 = fac_y0 + facade_t
+        end
+
+        avail_box_d = inner_back_y - box_y0 - 5.0
+        nl = if scfg[:nl_mode].to_s == 'auto'
                [550.0, 500.0, 450.0, 400.0, 350.0, 300.0, 270.0, 250.0].find { |len| (len - 10.0) <= avail_box_d } || 250.0
              else
-               [cfg[:nl_mode].to_f, 250.0].max
+               [scfg[:nl_mode].to_f, 250.0].max
              end
         skl = nl - 10.0
 
-        bottom_drop    = 12.0
-        facade_bot_off = 24.5
-        facade_top_off = 30.0
-
-        side_h = [fac_h - facade_bot_off + bottom_drop - facade_top_off, 45.0].max
-        back_h = [side_h - bottom_drop - 1.0, 30.0].max
-
+        manual_side_h = scfg[:box_side_h].to_f
         opening_x0 = sx0 + left_t
         opening_xc = opening_x0 + lw * 0.5
-
-        fac_w  = lw - 2.0 * side_gap_lr
-        fac_x0 = opening_x0 + side_gap_lr
-        box_y0 = fac_y0 + facade_t
-        box_y1 = box_y0 + skl
+        box_y1     = box_y0 + skl
 
         box_x0   = opening_xc - box_w * 0.5
         inner_x0 = opening_xc - skw * 0.5
         side_x_r = opening_xc + box_w * 0.5 - box_dsp_t
 
-        cur_fac_z0 = bot_z1 + g_bot
         n.times do |i|
+          fh = fac_heights[i]
           fz0 = cur_fac_z0
-          fz1 = fz0 + fac_h
+          fz1 = fz0 + fh
 
           bottom_z0 = fz0 + facade_bot_off
-          side_z0   = bottom_z0 - bottom_drop
+          if i == 0
+            bottom_z0 = [bottom_z0, bot_z1 + facade_bot_off].max
+          end
+          side_z0 = bottom_z0 - bottom_drop
 
-          sub_tag = :"drawer_#{i + 1}"
-          d_prefix = "Шухляда #{i + 1} - "
+          side_h = if manual_side_h > 0.0
+                     [manual_side_h, 30.0].max
+                   else
+                     max_top_z = (i == n - 1) ? [fz1 - facade_top_off, cap_z0 - 10.0].min : (fz1 - facade_top_off)
+                     [max_top_z - side_z0, 45.0].max
+                   end
+          back_h = [side_h - bottom_drop - 1.0, 18.0].max
+
+          sub_tag = :"drawer_s#{sec_idx + 1}_#{i + 1}"
+          d_prefix = "#{sec_prefix}Шухляда #{i + 1} - "
 
           out << {
             name: "#{d_prefix}Фасад шухляди",
             role: :drawer_facade,
             group: sub_tag,
             x: fac_x0.mm, y: fac_y0.mm, z: fz0.mm,
-            dx: fac_w.mm, dy: facade_t.mm, dz: fac_h.mm
+            dx: fac_w.mm, dy: facade_t.mm, dz: fh.mm
           }
 
           out << {
@@ -813,7 +1011,32 @@ module YoProstirTools
 
         {
           parts: out,
-          bounds_by_section: bounds
+          bounds: bounds
+        }
+      end
+
+      def build_drawer_module(cfg, sections_x, chamber_z0, chamber_z1, inner_back_y, board_t, step_mm = 0.0, chamber_front_y = 0.0, carcass_ctx = {})
+        return { parts: [], bounds_by_section: {} } unless cfg && cfg[:enabled]
+
+        all_parts = []
+        bounds_map = {}
+        sec_configs = Array(cfg[:sections])
+
+        sections_x.each_index do |sec_idx|
+          scfg = sec_configs[sec_idx]
+          next unless scfg && scfg[:enabled]
+
+          res = build_single_section_drawers(
+            cfg, scfg, sec_idx, sections_x.length, sections_x,
+            chamber_z0, chamber_z1, inner_back_y, board_t, step_mm, chamber_front_y, carcass_ctx
+          )
+          all_parts.concat(res[:parts])
+          bounds_map[sec_idx] = res[:bounds] if res[:bounds]
+        end
+
+        {
+          parts: all_parts,
+          bounds_by_section: bounds_map
         }
       end
 
@@ -870,7 +1093,6 @@ module YoProstirTools
 
           if drawer_bounds.key?(sec_idx)
             b = drawer_bounds[sec_idx]
-            # 1) Спочатку полиці ПІД модулем шухляд (знизу вгору)
             below_span = b[:z0] - z_bot_mm
             if below_span > st
               shelf_counter = append_shelf_band(
@@ -881,7 +1103,6 @@ module YoProstirTools
               )
             end
 
-            # 2) Потім полиці НАД модулем шухляд
             append_shelf_band(
               out, sx0, sx1, sec_idx, sections_x.length,
               b[:z1], z_top_mm, sy0, s_depth, st,
@@ -947,43 +1168,13 @@ module YoProstirTools
         ft = cfg[:thickness].to_f
         return [] if n <= 0 || ft <= 0.0
 
-        mount = cfg[:mount].to_s
-        actual_in_z0 = inset_z0.nil? ? (base_z0 + t_board) : inset_z0
-        zone_top_in  = base_z0 + base_h - t_board
+        opening = resolve_front_opening(
+          cfg[:mount], cfg[:overlay_horiz],
+          base_x0, base_w, base_z0, base_h, t_board, inset_z0
+        )
 
-        if mount == 'inset'
-          zone_x0 = base_x0 + t_board
-          zone_w  = base_w - 2.0 * t_board
-          zone_z0 = actual_in_z0
-          zone_h  = zone_top_in - zone_z0
-        elsif %w[inset_sides inset_left inset_right].include?(mount)
-          if mount == 'inset_sides'
-            zone_x0 = base_x0 + t_board
-            zone_w  = base_w - 2.0 * t_board
-          elsif mount == 'inset_left'
-            zone_x0 = base_x0 + t_board
-            zone_w  = base_w - t_board
-          else
-            zone_x0 = base_x0
-            zone_w  = base_w - t_board
-          end
-          oh = cfg[:overlay_horiz].to_s
-          cov_bot = %w[both bottom].include?(oh)
-          cov_top = %w[both top].include?(oh)
-
-          z_bot = cov_bot ? base_z0 : actual_in_z0
-          z_top = cov_top ? (base_z0 + base_h) : zone_top_in
-          zone_z0 = z_bot
-          zone_h  = z_top - z_bot
-        else
-          zone_x0 = base_x0
-          zone_w  = base_w
-          zone_z0 = base_z0
-          zone_h  = base_h
-        end
-
-        avail_w = zone_w - (cfg[:gap_left].to_f + cfg[:gap_right].to_f)
-        avail_h = zone_h - (cfg[:gap_top].to_f + cfg[:gap_bottom].to_f)
+        avail_w = opening[:w] - (cfg[:gap_left].to_f + cfg[:gap_right].to_f)
+        avail_h = opening[:h] - (cfg[:gap_top].to_f + cfg[:gap_bottom].to_f)
         return [] if avail_w <= 1.0 || avail_h <= 1.0
 
         gap_between  = cfg[:gap_between].to_f
@@ -992,43 +1183,23 @@ module YoProstirTools
         fixed_sizes  = cfg[:fixed_sizes] || []
         custom_names = cfg[:custom_names] || []
 
+        widths = calculate_segment_sizes(avail_w, n, gap_between, fixed_sizes)
+        return [] unless widths
+
         out = []
-        if cfg[:direction] == 'Width'
-          widths = calculate_segment_sizes(avail_w, n, gap_between, fixed_sizes)
-          return [] unless widths
-
-          cur_x = zone_x0 + gap_left
-          n.times do |i|
-            fw = widths[i]
-            raw_n = custom_names[i].to_s.strip
-            base_name = raw_n.empty? ? "#{prefix}Фасад #{i + 1}" : "#{prefix}#{raw_n}"
-            out << {
-              name: base_name,
-              role: :facade,
-              group: group_tag,
-              x: cur_x.mm, y: fy0.mm, z: (zone_z0 + gap_bottom).mm,
-              dx: fw.mm, dy: ft.mm, dz: avail_h.mm
-            }
-            cur_x += fw + gap_between
-          end
-        else
-          heights = calculate_segment_sizes(avail_h, n, gap_between, fixed_sizes)
-          return [] unless heights
-
-          cur_z = zone_z0 + gap_bottom
-          n.times do |i|
-            fh = heights[i]
-            raw_n = custom_names[i].to_s.strip
-            base_name = raw_n.empty? ? "#{prefix}Фасад #{i + 1} (шухляда)" : "#{prefix}#{raw_n}"
-            out << {
-              name: base_name,
-              role: :facade,
-              group: group_tag,
-              x: (zone_x0 + gap_left).mm, y: fy0.mm, z: cur_z.mm,
-              dx: avail_w.mm, dy: ft.mm, dz: fh.mm
-            }
-            cur_z += fh + gap_between
-          end
+        cur_x = opening[:x0] + gap_left
+        n.times do |i|
+          fw = widths[i]
+          raw_n = custom_names[i].to_s.strip
+          base_name = raw_n.empty? ? "#{prefix}Фасад #{i + 1}" : "#{prefix}#{raw_n}"
+          out << {
+            name: base_name,
+            role: :facade,
+            group: group_tag,
+            x: cur_x.mm, y: fy0.mm, z: (opening[:z0] + gap_bottom).mm,
+            dx: fw.mm, dy: ft.mm, dz: avail_h.mm
+          }
+          cur_x += fw + gap_between
         end
 
         out
@@ -1057,15 +1228,28 @@ module YoProstirTools
         use_stretchers = !!@params[:top_stretchers]
         stretcher_w    = [@params[:stretcher_w].to_f, 20.0].max
 
+        div_main    = @params[:div_main].to_i
+        div_ent     = @params[:div_entresol].to_i
+        div_step    = [@params[:div_recess].to_f, step_mm].max
+
         fmain_cfg = @params[:facades_main]
         fent_cfg  = ent_on ? @params[:facades_ent] : nil
+        dm_cfg    = @params[:drawer_mod]
+
+        num_main_secs = div_main + 1
+        dm_any_active = drawer_module_has_any_active_section?(dm_cfg, num_main_secs)
 
         main_has_overlay = fmain_cfg && fmain_cfg[:enabled] && fmain_cfg[:mount].to_s == 'overlay'
         ent_has_overlay  = fent_cfg  && fent_cfg[:enabled]  && fent_cfg[:mount].to_s == 'overlay'
+        dm_has_overlay   = dm_any_active && dm_cfg[:drawer_mount].to_s == 'overlay' && dm_cfg[:overlay_mode].to_s == 'overlay'
 
         front_setback = 0.0
         front_setback = [front_setback, fmain_cfg[:thickness].to_f + 2.5].max if main_has_overlay
         front_setback = [front_setback, fent_cfg[:thickness].to_f + 2.5].max  if ent_has_overlay
+        if dm_has_overlay
+          dm_ov_gap = (dm_cfg[:overlay_system].to_s == 'tip_on') ? 3.5 : 2.5
+          front_setback = [front_setback, dm_cfg[:facade_t].to_f + dm_ov_gap].max
+        end
 
         carcass_y0 = front_setback
 
@@ -1075,40 +1259,22 @@ module YoProstirTools
         main_binfo = analyze_back_geometry(main_back_cfg, total_d, t, th, step_mm)
         ent_binfo  = analyze_back_geometry(ent_back_cfg,  total_d, t, th, step_mm)
 
-        main_fac_info = analyze_zone_facade_intrusion(fmain_cfg, step_mm, carcass_y0)
-        ent_fac_info  = analyze_zone_facade_intrusion(fent_cfg,  step_mm, carcass_y0)
-
-        # Визначаємо для кожної сторони (лівої і правої), чи вкладається туди фасад, чи накладається на неї
-        left_side_is_inset_fac  = main_fac_info[:enabled] && %w[inset inset_sides inset_left].include?(main_fac_info[:mount])
-        right_side_is_inset_fac = main_fac_info[:enabled] && %w[inset inset_sides inset_right].include?(main_fac_info[:mount])
+        main_fac_info = analyze_zone_facade_intrusion(fmain_cfg, carcass_y0, dm_cfg, num_main_secs)
+        ent_fac_info  = analyze_zone_facade_intrusion(fent_cfg,  carcass_y0)
 
         base_bot_inset = (@params[:bottom_type] == 'inset' || (plinth_on && plinth_mode == 'between'))
         base_top_inset = (@params[:top_type] == 'inset')
 
-        # Якщо на цій стороні фасад вкладається у стійку І накладається на дно/кришку, то горизонт на цій стороні мусить бути вкладним;
-        # на протилежній (накладній) стороні зберігається налаштування з вкладки "Конструкція"
-        bot_inset_left  = (left_side_is_inset_fac  && main_fac_info[:covers_bottom]) ? true : base_bot_inset
-        bot_inset_right = (right_side_is_inset_fac && main_fac_info[:covers_bottom]) ? true : base_bot_inset
+        main_cgeo = compute_zone_carcass_front_geometry(main_fac_info, base_bot_inset, base_top_inset, carcass_y0, step_mm)
+        ent_cgeo  = compute_zone_carcass_front_geometry(ent_fac_info, @params[:bottom_type] == 'inset', @params[:top_type] == 'inset', carcass_y0, step_mm)
 
-        top_inset_left  = (left_side_is_inset_fac  && main_fac_info[:covers_top]) ? true : base_top_inset
-        top_inset_right = (right_side_is_inset_fac && main_fac_info[:covers_top]) ? true : base_top_inset
-
-        max_main_h_left  = MAX_PART_LEN + (bot_inset_left  ? 0.0 : t) + (top_inset_left  ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
-        max_main_h_right = MAX_PART_LEN + (bot_inset_right ? 0.0 : t) + (top_inset_right ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
+        max_main_h_left  = MAX_PART_LEN + (main_cgeo[:bot_inset_left]  ? 0.0 : t) + (main_cgeo[:top_inset_left]  ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
+        max_main_h_right = MAX_PART_LEN + (main_cgeo[:bot_inset_right] ? 0.0 : t) + (main_cgeo[:top_inset_right] ? 0.0 : t) - ((plinth_on && plinth_mode == 'between') ? plinth_h : 0.0)
         h = [h, max_main_h_left, max_main_h_right].min
 
-        ent_left_is_inset_fac  = ent_fac_info[:enabled] && %w[inset inset_sides inset_left].include?(ent_fac_info[:mount])
-        ent_right_is_inset_fac = ent_fac_info[:enabled] && %w[inset inset_sides inset_right].include?(ent_fac_info[:mount])
-
-        ent_bot_inset_left  = (ent_left_is_inset_fac  && ent_fac_info[:covers_bottom]) ? true : (@params[:bottom_type] == 'inset')
-        ent_bot_inset_right = (ent_right_is_inset_fac && ent_fac_info[:covers_bottom]) ? true : (@params[:bottom_type] == 'inset')
-
-        ent_top_inset_left  = (ent_left_is_inset_fac  && ent_fac_info[:covers_top]) ? true : (@params[:top_type] == 'inset')
-        ent_top_inset_right = (ent_right_is_inset_fac && ent_fac_info[:covers_top]) ? true : (@params[:top_type] == 'inset')
-
         if ent_on && ent_h > 0
-          max_ent_h_l = MAX_PART_LEN + (ent_bot_inset_left  ? 0.0 : t) + (ent_top_inset_left  ? 0.0 : t)
-          max_ent_h_r = MAX_PART_LEN + (ent_bot_inset_right ? 0.0 : t) + (ent_top_inset_right ? 0.0 : t)
+          max_ent_h_l = MAX_PART_LEN + (ent_cgeo[:bot_inset_left]  ? 0.0 : t) + (ent_cgeo[:top_inset_left]  ? 0.0 : t)
+          max_ent_h_r = MAX_PART_LEN + (ent_cgeo[:bot_inset_right] ? 0.0 : t) + (ent_cgeo[:top_inset_right] ? 0.0 : t)
           ent_h = [ent_h, max_ent_h_l, max_ent_h_r].min
         end
 
@@ -1123,89 +1289,46 @@ module YoProstirTools
         cx0 = left_add_t
         w   = [total_w - left_add_t - right_add_t, 2.0 * t + 20.0].max
 
-        div_main    = @params[:div_main].to_i
-        div_ent     = @params[:div_entresol].to_i
-        div_step    = [@params[:div_recess].to_f, step_mm].max
-
         if plinth_on && plinth_mode == 'between'
           side_z0_left  = 0.0
           side_z0_right = 0.0
         else
-          side_z0_left  = carcass_z0 + (bot_inset_left  ? 0.0 : t)
-          side_z0_right = carcass_z0 + (bot_inset_right ? 0.0 : t)
+          side_z0_left  = carcass_z0 + (main_cgeo[:bot_inset_left]  ? 0.0 : t)
+          side_z0_right = carcass_z0 + (main_cgeo[:bot_inset_right] ? 0.0 : t)
         end
 
-        side_z1_left  = carcass_z1 - (top_inset_left  ? 0.0 : t)
-        side_z1_right = carcass_z1 - (top_inset_right ? 0.0 : t)
+        side_z1_left  = carcass_z1 - (main_cgeo[:top_inset_left]  ? 0.0 : t)
+        side_z1_right = carcass_z1 - (main_cgeo[:top_inset_right] ? 0.0 : t)
         side_h_left   = [[side_z1_left  - side_z0_left,  1.0].max, MAX_PART_LEN].min
         side_h_right  = [[side_z1_right - side_z0_right, 1.0].max, MAX_PART_LEN].min
 
-        # Передній край кожної стійки:
-        # якщо в цю стійку вкладається фасад (left_side_is_inset_fac / right_side_is_inset_fac), вона завжди стоїть в нулі (carcass_y0);
-        # інакше, якщо на неї накладається дно чи кришка, вона відступає на step_mm
-        left_overlay_step  = (!left_side_is_inset_fac  && (!bot_inset_left  || !top_inset_left))  ? step_mm : 0.0
-        right_overlay_step = (!right_side_is_inset_fac && (!bot_inset_right || !top_inset_right)) ? step_mm : 0.0
-
-        side_y0_left_m  = main_fac_info[:covers_left]  ? (main_fac_info[:safe_inner_y] + left_overlay_step)  : (carcass_y0 + left_overlay_step)
-        side_y0_right_m = main_fac_info[:covers_right] ? (main_fac_info[:safe_inner_y] + right_overlay_step) : (carcass_y0 + right_overlay_step)
-        deepest_side_y0_m = [side_y0_left_m, side_y0_right_m].max
-
-        any_bot_inset = bot_inset_left || bot_inset_right
-        all_bot_inset = bot_inset_left && bot_inset_right
-        bot_y0 = if all_bot_inset
-                   [deepest_side_y0_m + step_mm, main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
-                 elsif any_bot_inset
-                   # Дно однією стороною накладне, іншою вкладне: йде врівень з накладною стороною (за фасадом на тій стороні)
-                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_bottom] ? main_fac_info[:safe_inner_y] : carcass_y0].max
-                 else
-                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
-                 end
-
-        any_top_inset = top_inset_left || top_inset_right
-        all_top_inset = top_inset_left && top_inset_right
-        top_y0 = if all_top_inset
-                   [deepest_side_y0_m + step_mm, main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
-                 elsif any_top_inset
-                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_top] ? main_fac_info[:safe_inner_y] : carcass_y0].max
-                 else
-                   [main_fac_info[:covers_left] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    main_fac_info[:covers_right] ? main_fac_info[:safe_inner_y] : carcass_y0,
-                    (left_side_is_inset_fac || right_side_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
-                 end
-
-        d_left_m   = [main_binfo[:y1_left] - side_y0_left_m, 10.0].max
-        d_right_m  = [main_binfo[:y1_right] - side_y0_right_m, 10.0].max
-        d_bottom   = [main_binfo[:y1_bottom] - bot_y0, 10.0].max
-        d_top      = [main_binfo[:y1_top] - top_y0, 10.0].max
+        d_left_m   = [main_binfo[:y1_left]   - main_cgeo[:side_y0_left],  10.0].max
+        d_right_m  = [main_binfo[:y1_right]  - main_cgeo[:side_y0_right], 10.0].max
+        d_bottom   = [main_binfo[:y1_bottom] - main_cgeo[:bot_y0],        10.0].max
+        d_top      = [main_binfo[:y1_top]    - main_cgeo[:top_y0],        10.0].max
 
         inner_back_y   = main_binfo[:inner_back_y]
 
-        horiz_deepest  = [bot_y0, top_y0].max
-        main_safe_y    = main_fac_info[:safe_inner_y]
+        horiz_deepest  = main_cgeo[:horiz_deepest]
+        main_safe_y    = main_cgeo[:safe_inner_y]
         eff_div_rec    = [horiz_deepest + div_step, main_safe_y].max
         div_depth      = [inner_back_y - eff_div_rec, 10.0].max
 
         parts = []
 
         # --- ОСНОВНИЙ КОРПУС ---
-        parts << { name: 'Стійка ліва', role: :side, group: :main, x: cx0.mm, y: side_y0_left_m.mm, z: side_z0_left.mm, dx: t.mm, dy: d_left_m.mm, dz: side_h_left.mm }
-        parts << { name: 'Стійка права', role: :side, group: :main, x: (cx0 + w - t).mm, y: side_y0_right_m.mm, z: side_z0_right.mm, dx: t.mm, dy: d_right_m.mm, dz: side_h_right.mm }
+        parts << { name: 'Стійка ліва', role: :side, group: :main, x: cx0.mm, y: main_cgeo[:side_y0_left].mm, z: side_z0_left.mm, dx: t.mm, dy: d_left_m.mm, dz: side_h_left.mm }
+        parts << { name: 'Стійка права', role: :side, group: :main, x: (cx0 + w - t).mm, y: main_cgeo[:side_y0_right].mm, z: side_z0_right.mm, dx: t.mm, dy: d_right_m.mm, dz: side_h_right.mm }
 
-        bot_x0 = bot_inset_left ? (cx0 + t) : cx0
-        bot_x1 = bot_inset_right ? (cx0 + w - t) : (cx0 + w)
+        bot_x0 = main_cgeo[:bot_inset_left]  ? (cx0 + t) : cx0
+        bot_x1 = main_cgeo[:bot_inset_right] ? (cx0 + w - t) : (cx0 + w)
         bot_w  = [bot_x1 - bot_x0, 10.0].max
-        parts << { name: 'Дно', role: :horizontal, group: :main, x: bot_x0.mm, y: bot_y0.mm, z: carcass_z0.mm, dx: bot_w.mm, dy: d_bottom.mm, dz: t.mm }
+        parts << { name: 'Дно', role: :horizontal, group: :main, x: bot_x0.mm, y: main_cgeo[:bot_y0].mm, z: carcass_z0.mm, dx: bot_w.mm, dy: d_bottom.mm, dz: t.mm }
 
-        top_x0 = top_inset_left ? (cx0 + t) : cx0
-        top_x1 = top_inset_right ? (cx0 + w - t) : (cx0 + w)
+        top_x0 = main_cgeo[:top_inset_left]  ? (cx0 + t) : cx0
+        top_x1 = main_cgeo[:top_inset_right] ? (cx0 + w - t) : (cx0 + w)
         top_w  = [top_x1 - top_x0, 10.0].max
-        append_top_horizontal_parts(parts, :horizontal, :main, 'Кришка', top_x0, top_w, top_y0, d_top, carcass_z1 - t, t, use_stretchers, stretcher_w)
+        append_top_horizontal_parts(parts, :horizontal, :main, 'Кришка', top_x0, top_w, main_cgeo[:top_y0], d_top, carcass_z1 - t, t, use_stretchers, stretcher_w)
 
         main_sections = []
         if div_main > 0
@@ -1233,7 +1356,15 @@ module YoProstirTools
         main_shelves_ref_y = deepest_for_main_shelves.max
 
         drawer_front_ref_y = [horiz_deepest, main_safe_y].max
-        drawer_res = build_drawer_module(@params[:drawer_mod], main_sections, carcass_z0 + t, carcass_z1 - t, inner_back_y, t, step_mm, drawer_front_ref_y)
+        carcass_ctx = {
+          cx0: cx0,
+          w: w,
+          carcass_z1: carcass_z1,
+          carcass_y0: carcass_y0,
+          fy0: main_fac_info[:fy0],
+          inset_z0: carcass_z0 + t
+        }
+        drawer_res = build_drawer_module(@params[:drawer_mod], main_sections, carcass_z0 + t, carcass_z1 - t, inner_back_y, t, step_mm, drawer_front_ref_y, carcass_ctx)
         parts.concat(drawer_res[:parts])
 
         parts.concat(
@@ -1258,7 +1389,7 @@ module YoProstirTools
           else
             pl_x = cx0 + t
             pl_w = w - 2.0 * t
-            base_pl_y = main_fac_info[:covers_bottom] ? (main_safe_y + plinth_rec) : (deepest_side_y0_m + step_mm + plinth_rec)
+            base_pl_y = main_fac_info[:covers_bottom] ? (main_safe_y + plinth_rec) : (main_cgeo[:deepest_side_y0] + step_mm + plinth_rec)
             pl_y = base_pl_y
           end
           parts << { name: 'Цоколь', role: :plinth, group: :main, x: pl_x.mm, y: pl_y.mm, z: 0.mm, dx: pl_w.mm, dy: t.mm, dz: plinth_h.mm }
@@ -1273,70 +1404,35 @@ module YoProstirTools
         if ent_on && ent_h > 0
           ent_z0 = carcass_z1
           ent_z1 = total_h
-          ent_safe_y = ent_fac_info[:safe_inner_y]
+          ent_safe_y = ent_cgeo[:safe_inner_y]
           ent_inner_back_y = ent_binfo[:inner_back_y]
 
-          ent_left_ov_step  = (!ent_left_is_inset_fac  && (!ent_bot_inset_left  || !ent_top_inset_left))  ? step_mm : 0.0
-          ent_right_ov_step = (!ent_right_is_inset_fac && (!ent_bot_inset_right || !ent_top_inset_right)) ? step_mm : 0.0
+          ent_d_left   = [ent_binfo[:y1_left]   - ent_cgeo[:side_y0_left],  10.0].max
+          ent_d_right  = [ent_binfo[:y1_right]  - ent_cgeo[:side_y0_right], 10.0].max
+          ent_d_bottom = [ent_binfo[:y1_bottom] - ent_cgeo[:bot_y0],        10.0].max
+          ent_d_top    = [ent_binfo[:y1_top]    - ent_cgeo[:top_y0],        10.0].max
 
-          ent_side_y0_left  = ent_fac_info[:covers_left]  ? (ent_safe_y + ent_left_ov_step)  : (carcass_y0 + ent_left_ov_step)
-          ent_side_y0_right = ent_fac_info[:covers_right] ? (ent_safe_y + ent_right_ov_step) : (carcass_y0 + ent_right_ov_step)
-          ent_deepest_side_y0 = [ent_side_y0_left, ent_side_y0_right].max
-
-          ent_all_bot_inset = ent_bot_inset_left && ent_bot_inset_right
-          ent_any_bot_inset = ent_bot_inset_left || ent_bot_inset_right
-          ent_bot_y0 = if ent_all_bot_inset
-                         [ent_deepest_side_y0 + step_mm, ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
-                       elsif ent_any_bot_inset
-                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_bottom] ? ent_safe_y : carcass_y0].max
-                       else
-                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
-                          (ent_left_is_inset_fac || ent_right_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
-                       end
-
-          ent_all_top_inset = ent_top_inset_left && ent_top_inset_right
-          ent_any_top_inset = ent_top_inset_left || ent_top_inset_right
-          ent_top_y0 = if ent_all_top_inset
-                         [ent_deepest_side_y0 + step_mm, ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
-                       elsif ent_any_top_inset
-                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_top] ? ent_safe_y : carcass_y0].max
-                       else
-                         [ent_fac_info[:covers_left] ? ent_safe_y : carcass_y0,
-                          ent_fac_info[:covers_right] ? ent_safe_y : carcass_y0,
-                          (ent_left_is_inset_fac || ent_right_is_inset_fac) ? (carcass_y0 + step_mm) : carcass_y0].max
-                       end
-
-          ent_d_left   = [ent_binfo[:y1_left] - ent_side_y0_left, 10.0].max
-          ent_d_right  = [ent_binfo[:y1_right] - ent_side_y0_right, 10.0].max
-          ent_d_bottom = [ent_binfo[:y1_bottom] - ent_bot_y0, 10.0].max
-          ent_d_top    = [ent_binfo[:y1_top] - ent_top_y0, 10.0].max
-
-          ent_side_z0_left  = ent_z0 + (ent_bot_inset_left  ? 0.0 : t)
-          ent_side_z0_right = ent_z0 + (ent_bot_inset_right ? 0.0 : t)
-          ent_side_z1_left  = ent_z1 - (ent_top_inset_left  ? 0.0 : t)
-          ent_side_z1_right = ent_z1 - (ent_top_inset_right ? 0.0 : t)
+          ent_side_z0_left  = ent_z0 + (ent_cgeo[:bot_inset_left]  ? 0.0 : t)
+          ent_side_z0_right = ent_z0 + (ent_cgeo[:bot_inset_right] ? 0.0 : t)
+          ent_side_z1_left  = ent_z1 - (ent_cgeo[:top_inset_left]  ? 0.0 : t)
+          ent_side_z1_right = ent_z1 - (ent_cgeo[:top_inset_right] ? 0.0 : t)
           ent_side_h_left   = [[ent_side_z1_left  - ent_side_z0_left,  1.0].max, MAX_PART_LEN].min
           ent_side_h_right  = [[ent_side_z1_right - ent_side_z0_right, 1.0].max, MAX_PART_LEN].min
 
-          parts << { name: 'Стійка ліва (антресоль)', role: :entresol, group: :entresol, x: cx0.mm, y: ent_side_y0_left.mm, z: ent_side_z0_left.mm, dx: t.mm, dy: ent_d_left.mm, dz: ent_side_h_left.mm }
-          parts << { name: 'Стійка права (антресоль)', role: :entresol, group: :entresol, x: (cx0 + w - t).mm, y: ent_side_y0_right.mm, z: ent_side_z0_right.mm, dx: t.mm, dy: ent_d_right.mm, dz: ent_side_h_right.mm }
+          parts << { name: 'Стійка ліва (антресоль)', role: :entresol, group: :entresol, x: cx0.mm, y: ent_cgeo[:side_y0_left].mm, z: ent_side_z0_left.mm, dx: t.mm, dy: ent_d_left.mm, dz: ent_side_h_left.mm }
+          parts << { name: 'Стійка права (антресоль)', role: :entresol, group: :entresol, x: (cx0 + w - t).mm, y: ent_cgeo[:side_y0_right].mm, z: ent_side_z0_right.mm, dx: t.mm, dy: ent_d_right.mm, dz: ent_side_h_right.mm }
 
-          ent_bot_x0 = ent_bot_inset_left ? (cx0 + t) : cx0
-          ent_bot_x1 = ent_bot_inset_right ? (cx0 + w - t) : (cx0 + w)
+          ent_bot_x0 = ent_cgeo[:bot_inset_left]  ? (cx0 + t) : cx0
+          ent_bot_x1 = ent_cgeo[:bot_inset_right] ? (cx0 + w - t) : (cx0 + w)
           ent_bot_w  = [ent_bot_x1 - ent_bot_x0, 10.0].max
-          parts << { name: 'Дно (антресоль)', role: :entresol, group: :entresol, x: ent_bot_x0.mm, y: ent_bot_y0.mm, z: ent_z0.mm, dx: ent_bot_w.mm, dy: ent_d_bottom.mm, dz: t.mm }
+          parts << { name: 'Дно (антресоль)', role: :entresol, group: :entresol, x: ent_bot_x0.mm, y: ent_cgeo[:bot_y0].mm, z: ent_z0.mm, dx: ent_bot_w.mm, dy: ent_d_bottom.mm, dz: t.mm }
 
-          ent_top_x0 = ent_top_inset_left ? (cx0 + t) : cx0
-          ent_top_x1 = ent_top_inset_right ? (cx0 + w - t) : (cx0 + w)
+          ent_top_x0 = ent_cgeo[:top_inset_left]  ? (cx0 + t) : cx0
+          ent_top_x1 = ent_cgeo[:top_inset_right] ? (cx0 + w - t) : (cx0 + w)
           ent_top_w  = [ent_top_x1 - ent_top_x0, 10.0].max
-          append_top_horizontal_parts(parts, :entresol, :entresol, 'Кришка (антресоль)', ent_top_x0, ent_top_w, ent_top_y0, ent_d_top, ent_z1 - t, t, use_stretchers, stretcher_w)
+          append_top_horizontal_parts(parts, :entresol, :entresol, 'Кришка (антресоль)', ent_top_x0, ent_top_w, ent_cgeo[:top_y0], ent_d_top, ent_z1 - t, t, use_stretchers, stretcher_w)
 
-          ent_horiz_deepest = [ent_bot_y0, ent_top_y0].max
+          ent_horiz_deepest = ent_cgeo[:horiz_deepest]
           ent_div_rec       = [ent_horiz_deepest + div_step, ent_safe_y].max
           ent_div_depth     = [ent_inner_back_y - ent_div_rec, 10.0].max
 
@@ -1550,31 +1646,60 @@ module YoProstirTools
         }
       end
 
+      def parse_section_drawer_cfg(s, idx)
+        return default_section_drawer_cfg(idx == 0) unless s.is_a?(Hash)
+
+        n = [[Helpers.parse_int(s['num_drawers']), 1].max, 12].min
+        raw_side_h = s['box_side_h']
+        parsed_side_h = (!raw_side_h.nil? && Helpers.parse_float(raw_side_h) > 0) ? Helpers.parse_float(raw_side_h) : nil
+        raw_fixed = Array(s['fixed_sizes'])
+
+        {
+          enabled: s.key?('enabled') ? !!s['enabled'] : (idx == 0),
+          z_start: [Helpers.parse_float(s['z_start']), 0.0].max,
+          z_top: [Helpers.parse_float(s['z_top']), 50.0].max,
+          full_height: !!s['full_height'],
+          has_left: s.key?('has_left') ? !!s['has_left'] : true,
+          has_right: s.key?('has_right') ? !!s['has_right'] : true,
+          has_top: s.key?('has_top') ? !!s['has_top'] : true,
+          has_bottom: !!s['has_bottom'],
+          side_left_t: [Helpers.parse_float(s['side_left_t']), 0.0].max,
+          side_right_t: [Helpers.parse_float(s['side_right_t']), 0.0].max,
+          front_recess: [Helpers.parse_float(s['front_recess']), 0.0].max,
+          num_drawers: n,
+          opening_system: s['opening_system'].to_s == 'tip_on' ? 'tip_on' : 'handle',
+          gap_between: [Helpers.parse_float(s['gap_between']), 0.0].max,
+          gap_top: [Helpers.parse_float(s['gap_top']), 0.0].max,
+          gap_bottom: [Helpers.parse_float(s['gap_bottom']), 0.0].max,
+          nl_mode: s['nl_mode'].to_s.empty? ? 'auto' : s['nl_mode'].to_s,
+          box_side_h: parsed_side_h,
+          fixed_sizes: Array.new(n) { |i| v = raw_fixed[i]; (!v.nil? && Helpers.parse_float(v) > 0) ? Helpers.parse_float(v) : nil }
+        }
+      end
+
       def parse_drawer_mod_cfg(raw)
         return default_drawer_module_cfg unless raw.is_a?(Hash)
 
+        ov_mode = raw['overlay_mode'].to_s
+        ov_mode = 'overlay' unless %w[overlay inset_sides inset_left inset_right].include?(ov_mode)
+        ov_horiz = (ov_mode == 'inset_sides' && %w[both bottom top].include?(raw['overlay_horiz'].to_s)) ? raw['overlay_horiz'].to_s : 'both'
+        raw_secs = Array(raw['sections'])
+
         {
           enabled: !!raw['enabled'],
-          section_idx: [Helpers.parse_int(raw['section_idx']), 0].max,
-          z_start: [Helpers.parse_float(raw['z_start']), 0.0].max,
-          z_top: [Helpers.parse_float(raw['z_top']), 50.0].max,
-          has_left: raw.key?('has_left') ? !!raw['has_left'] : true,
-          has_right: raw.key?('has_right') ? !!raw['has_right'] : true,
-          has_top: raw.key?('has_top') ? !!raw['has_top'] : true,
-          has_bottom: !!raw['has_bottom'],
-          side_left_t: [Helpers.parse_float(raw['side_left_t']), 0.0].max,
-          side_right_t: [Helpers.parse_float(raw['side_right_t']), 0.0].max,
-          front_recess: [Helpers.parse_float(raw['front_recess']), 0.0].max,
-          num_drawers: [[Helpers.parse_int(raw['num_drawers']), 1].max, 12].min,
-          opening_system: raw['opening_system'].to_s == 'tip_on' ? 'tip_on' : 'handle',
-          gap_between: [Helpers.parse_float(raw['gap_between']), 0.0].max,
-          gap_top: [Helpers.parse_float(raw['gap_top']), 0.0].max,
-          gap_bottom: [Helpers.parse_float(raw['gap_bottom']), 0.0].max,
-          nl_mode: raw['nl_mode'].to_s.empty? ? 'auto' : raw['nl_mode'].to_s,
+          drawer_mount: raw['drawer_mount'].to_s == 'overlay' ? 'overlay' : 'inset',
+          overlay_mode: ov_mode,
+          overlay_horiz: ov_horiz,
+          overlay_system: raw['overlay_system'].to_s == 'tip_on' ? 'tip_on' : 'blumotion',
+          ov_gap_left: [Helpers.parse_float(raw['ov_gap_left']), 0.0].max,
+          ov_gap_right: [Helpers.parse_float(raw['ov_gap_right']), 0.0].max,
+          ov_gap_top: [Helpers.parse_float(raw['ov_gap_top']), 0.0].max,
+          ov_gap_bottom: [Helpers.parse_float(raw['ov_gap_bottom']), 0.0].max,
           box_dsp_t: [Helpers.parse_float(raw['box_dsp_t']), 12.0].max,
           bottom_t: [Helpers.parse_float(raw['bottom_t']), 3.0].max,
           facade_t: [Helpers.parse_float(raw['facade_t']), 10.0].max,
-          side_gap_lr: [Helpers.parse_float(raw['side_gap_lr']), 0.0].max
+          side_gap_lr: [Helpers.parse_float(raw['side_gap_lr']), 0.0].max,
+          sections: Array.new(3) { |idx| parse_section_drawer_cfg(raw_secs[idx], idx) }
         }
       end
 
@@ -1610,12 +1735,12 @@ module YoProstirTools
         return default_facade_config unless raw.is_a?(Hash)
         n = [Helpers.parse_int(raw['num_facades']), 1].max
         mount = %w[overlay inset inset_sides inset_left inset_right].include?(raw['mount']) ? raw['mount'] : 'overlay'
-        oh = %w[both bottom top].include?(raw['overlay_horiz']) ? raw['overlay_horiz'] : 'both'
+        oh = (mount == 'inset_sides' && %w[both bottom top].include?(raw['overlay_horiz'])) ? raw['overlay_horiz'] : 'both'
         {
           enabled: !!raw['enabled'],
           mount: mount,
           overlay_horiz: oh,
-          direction: raw['direction'] == 'Height' ? 'Height' : 'Width',
+          direction: 'Width',
           thickness: [Helpers.parse_float(raw['thickness']), 1.0].max,
           num_facades: n,
           gap_between: [Helpers.parse_float(raw['gap_between']), 0.0].max,
@@ -1733,14 +1858,14 @@ module YoProstirTools
             }
             .zone-tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
 
-            .sec-tabs { display: flex; gap: 5px; margin-bottom: 8px; }
+            .sec-tabs { display: flex; gap: 5px; margin-bottom: 8px; margin-top: 4px; }
             .sec-tab {
-              flex: 1; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 5px;
+              flex: 1; padding: 5px 6px; border: 1px solid #cbd5e1; border-radius: 5px;
               background: #fff; cursor: pointer; font-size: 11px; font-weight: 600; color: #475569; text-align: center;
             }
             .sec-tab.active { background: #dbeafe; color: #1e40af; border-color: #2563eb; }
 
-            .sub-panel { padding: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-top: 7px; margin-bottom: 8px; }
+            .sub-panel { padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-top: 7px; margin-bottom: 8px; }
             .sub-title { font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
             .gap-row { display: grid; grid-template-columns: 95px 1fr 68px; gap: 6px; align-items: center; margin-bottom: 5px; }
             .gap-row input { width: 100%; }
@@ -1752,6 +1877,8 @@ module YoProstirTools
             .fac-field-row input { flex: 1; min-width: 48px; }
             .fac-item-row { display: grid; grid-template-columns: 72px 84px 1fr; gap: 6px; align-items: center; margin-bottom: 5px; }
             .fac-item-row input { width: 100%; }
+            .dr-fac-row { display: grid; grid-template-columns: 82px 1fr 68px; gap: 6px; align-items: center; margin-bottom: 5px; }
+            .dr-fac-row input { width: 100%; }
             .err-msg { color: #dc2626; font-size: 11px; font-weight: 600; margin-top: 4px; }
 
             .footer { display: flex; gap: 8px; flex-shrink: 0; }
@@ -1797,7 +1924,7 @@ module YoProstirTools
                   <span class="tab-dot"></span><span>Декор / Фальш</span>
                 </div>
                 <div class="nav-tab" id="tab_drawers" data-tab="drawers" onclick="switchMainTab('drawers', this)">
-                  <span class="tab-dot"></span><span>Вн. шухляди</span>
+                  <span class="tab-dot"></span><span>Шухляди</span>
                 </div>
                 <div class="nav-tab" id="tab_shelves" data-tab="shelves" onclick="switchMainTab('shelves', this)">
                   <span class="tab-dot"></span><span>Полиці</span>
@@ -1894,7 +2021,7 @@ module YoProstirTools
                     <input type="number" id="stretcher_w" value="70" min="20" step="1" oninput="sync()">
                   </div>
                   <div id="horiz_lock_note" class="warn-bar hidden" style="margin-top:4px; margin-bottom:6px;">
-                    Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки вибрано вкладання фасаду в стійку з накладанням на дно/кришку.
+                    Дно або кришка зафіксовані як вкладні (втоплені за фасад із зазором 2.5 мм), оскільки вибрано накладання фасаду на дно/кришку при вкладанні в стійку.
                   </div>
 
                   <!-- Задня стінка основного корпусу -->
@@ -2013,9 +2140,9 @@ module YoProstirTools
                   </div>
                 </div>
 
-                <!-- 6. ВКЛАДКА: ВНУТРІШНІ ШУХЛЯДИ -->
+                <!-- 6. ВКЛАДКА: ШУХЛЯДИ -->
                 <div class="tab-pane" id="pane_drawers">
-                  <div class="pane-title">Модуль внутрішніх шухляд (Blum Tandem)</div>
+                  <div class="pane-title">Модуль шухляд по секціях (Blum Tandem: внутрішні та накладні)</div>
                   <div id="drawer_mod_container"></div>
                 </div>
 
@@ -2053,6 +2180,30 @@ module YoProstirTools
             <script>
               const MAX_PART_LEN = #{MAX_PART_LEN};
 
+              function makeDefaultSectionDrawer(activeByDefault) {
+                return {
+                  enabled: !!activeByDefault,
+                  z_start: 0,
+                  z_top: 800,
+                  full_height: false,
+                  has_left: true,
+                  has_right: true,
+                  has_top: true,
+                  has_bottom: false,
+                  side_left_t: 18,
+                  side_right_t: 18,
+                  front_recess: 100,
+                  num_drawers: 4,
+                  opening_system: 'handle',
+                  gap_between: 30,
+                  gap_top: 30,
+                  gap_bottom: 3,
+                  nl_mode: 'auto',
+                  box_side_h: null,
+                  fixed_sizes: [null, null, null, null]
+                };
+              }
+
               const state = {
                 bottom_type: 'inset',
                 top_type: 'inset',
@@ -2084,31 +2235,29 @@ module YoProstirTools
                 div_entresol: 0,
                 div_main_widths: ['', '', ''],
                 div_ent_widths: ['', '', ''],
+                active_drawer_sec: 0,
                 active_shelf_zone: 'main',
                 active_shelf_sec: 0,
                 active_facade_zone: 'main',
                 drawer_mod: {
                   enabled: false,
-                  section_idx: 0,
-                  z_start: 0,
-                  z_top: 800,
-                  has_left: true,
-                  has_right: true,
-                  has_top: true,
-                  has_bottom: false,
-                  side_left_t: 18,
-                  side_right_t: 18,
-                  front_recess: 100,
-                  num_drawers: 4,
-                  opening_system: 'handle',
-                  gap_between: 30,
-                  gap_top: 30,
-                  gap_bottom: 3,
-                  nl_mode: 'auto',
+                  drawer_mount: 'inset',
+                  overlay_mode: 'overlay',
+                  overlay_horiz: 'both',
+                  overlay_system: 'blumotion',
+                  ov_gap_left: 1.5,
+                  ov_gap_right: 1.5,
+                  ov_gap_top: 1.5,
+                  ov_gap_bottom: 1.5,
                   box_dsp_t: 18,
                   bottom_t: 18,
                   facade_t: 18,
-                  side_gap_lr: 3
+                  side_gap_lr: 3,
+                  sections: [
+                    makeDefaultSectionDrawer(true),
+                    makeDefaultSectionDrawer(false),
+                    makeDefaultSectionDrawer(false)
+                  ]
                 },
                 shelves_main: {
                   enabled: false,
@@ -2296,10 +2445,56 @@ module YoProstirTools
                 return { gaps: res, err: '' };
               }
 
-              function getZoneSafeInnerYJS(zone) {
+              function computeSegmentSizesJS(totalAvail, numItems, gapBetween, fixedSizes) {
+                if (numItems <= 0) return null;
+                const totalGaps = (numItems - 1) * gapBetween;
+                const netSpan = totalAvail - totalGaps;
+                if (netSpan <= 0) return null;
+
+                let fixedSum = 0;
+                const freeIndices = [];
+                for (let i = 0; i < numItems; i++) {
+                  const fv = fixedSizes ? fixedSizes[i] : null;
+                  if (fv !== null && fv !== undefined && parseFloat(fv) > 0) {
+                    fixedSum += parseFloat(fv);
+                  } else {
+                    freeIndices.push(i);
+                  }
+                }
+
+                if (freeIndices.length === 0) {
+                  if (fixedSum > netSpan + 0.01) return null;
+                  return Array.from({ length: numItems }, (_, i) => parseFloat(fixedSizes[i]));
+                }
+
+                const rem = netSpan - fixedSum;
+                if (rem <= 0.01) return null;
+
+                const eachFree = rem / freeIndices.length;
+                return Array.from({ length: numItems }, (_, i) => {
+                  const fv = fixedSizes ? fixedSizes[i] : null;
+                  return (fv !== null && fv !== undefined && parseFloat(fv) > 0) ? parseFloat(fv) : eachFree;
+                });
+              }
+
+              function drawerModHasAnyActiveSectionJS() {
+                const dm = state.drawer_mod;
+                if (!dm || !dm.enabled) return false;
+                const numSecs = state.div_main + 1;
+                for (let i = 0; i < numSecs; i++) {
+                  if (dm.sections[i] && dm.sections[i].enabled) return true;
+                }
+                return false;
+              }
+
+              // ---------------------------------------------------------------
+              // УНІФІКОВАНА ЛОГІКА ПОСАДКИ ФАСАДІВ ТА НАКЛАДНИХ ШУХЛЯД (JS)
+              // ---------------------------------------------------------------
+              function getCarcassY0JS() {
                 const fm = state.facades_main;
                 const fe = state.entresol_on ? state.facades_ent : null;
-                const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
+                const dm = state.drawer_mod;
+                const dmAny = drawerModHasAnyActiveSectionJS();
 
                 let carcassY0 = 0.0;
                 if (fm && fm.enabled && fm.mount === 'overlay') {
@@ -2308,54 +2503,128 @@ module YoProstirTools
                 if (fe && fe.enabled && fe.mount === 'overlay') {
                   carcassY0 = Math.max(carcassY0, (parseFloat(fe.thickness) || 18.0) + 2.5);
                 }
+                if (dmAny && dm.drawer_mount === 'overlay' && dm.overlay_mode === 'overlay') {
+                  const ovGap = dm.overlay_system === 'tip_on' ? 3.5 : 2.5;
+                  carcassY0 = Math.max(carcassY0, (parseFloat(dm.facade_t) || 18.0) + ovGap);
+                }
+                return carcassY0;
+              }
 
-                const fcfg = zone === 'ent' ? fe : fm;
-                const enabled = !!(fcfg && fcfg.enabled);
-                const mount = enabled ? String(fcfg.mount || 'overlay') : 'none';
-                const ft = enabled ? (parseFloat(fcfg.thickness) || 18.0) : 0.0;
-                const oh = enabled ? String(fcfg.overlay_horiz || 'both') : 'both';
+              function analyzeZoneFacadeIntrusionJS(zone) {
+                const fm = state.facades_main;
+                const fe = state.entresol_on ? state.facades_ent : null;
+                const dm = state.drawer_mod;
+                const carcassY0 = getCarcassY0JS();
 
-                const isInsetFamily = enabled && ['inset', 'inset_sides', 'inset_left', 'inset_right'].includes(mount);
-                const safeInnerY = isInsetFamily ? (carcassY0 + ft + 2.5) : carcassY0;
+                const hasFac = zone === 'ent' ? !!(fe && fe.enabled) : !!(fm && fm.enabled);
+                const hasDm  = (zone === 'main') && drawerModHasAnyActiveSectionJS() && (dm.drawer_mount === 'overlay');
 
-                const coversBottom = enabled && ['inset_sides', 'inset_left', 'inset_right'].includes(mount) && (oh === 'both' || oh === 'bottom');
-                const coversTop    = enabled && ['inset_sides', 'inset_left', 'inset_right'].includes(mount) && (oh === 'both' || oh === 'top');
-                const coversLeft   = enabled && (mount === 'inset_right');
-                const coversRight  = enabled && (mount === 'inset_left');
+                if (!hasFac && !hasDm) {
+                  return {
+                    enabled: false,
+                    mount: 'none',
+                    thickness: 0.0,
+                    fy0: carcassY0,
+                    safeInnerY: carcassY0,
+                    coversBottom: false,
+                    coversTop: false,
+                    coversLeft: false,
+                    coversRight: false
+                  };
+                }
 
-                const leftSideInsetFac  = enabled && ['inset', 'inset_sides', 'inset_left'].includes(mount);
-                const rightSideInsetFac = enabled && ['inset', 'inset_sides', 'inset_right'].includes(mount);
+                let mount, ft, oh, gap;
+                if (hasFac) {
+                  const fcfg = zone === 'ent' ? fe : fm;
+                  mount = String(fcfg.mount || 'overlay');
+                  ft = parseFloat(fcfg.thickness) || 18.0;
+                  oh = (mount === 'inset_sides') ? String(fcfg.overlay_horiz || 'both') : 'both';
+                  gap = 2.5;
+                } else {
+                  mount = String(dm.overlay_mode || 'overlay');
+                  ft = parseFloat(dm.facade_t) || 18.0;
+                  oh = (mount === 'inset_sides') ? String(dm.overlay_horiz || 'both') : 'both';
+                  gap = dm.overlay_system === 'tip_on' ? 3.5 : 2.5;
+                }
+
+                if (mount === 'inset') {
+                  return {
+                    enabled: true,
+                    mount,
+                    thickness: ft,
+                    fy0: carcassY0,
+                    safeInnerY: carcassY0 + ft + gap,
+                    coversBottom: false,
+                    coversTop: false,
+                    coversLeft: false,
+                    coversRight: false
+                  };
+                } else if (['inset_sides', 'inset_left', 'inset_right'].includes(mount)) {
+                  return {
+                    enabled: true,
+                    mount,
+                    thickness: ft,
+                    fy0: carcassY0,
+                    safeInnerY: carcassY0 + ft + gap,
+                    coversBottom: (oh === 'both' || oh === 'bottom'),
+                    coversTop: (oh === 'both' || oh === 'top'),
+                    coversLeft: (mount === 'inset_right'),
+                    coversRight: (mount === 'inset_left')
+                  };
+                } else {
+                  return {
+                    enabled: true,
+                    mount: 'overlay',
+                    thickness: ft,
+                    fy0: carcassY0 - (ft + gap),
+                    safeInnerY: carcassY0,
+                    coversBottom: false,
+                    coversTop: false,
+                    coversLeft: false,
+                    coversRight: false
+                  };
+                }
+              }
+
+              function computeZoneCarcassFrontGeometryJS(zone) {
+                const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
+                const carcassY0 = getCarcassY0JS();
+                const facInfo = analyzeZoneFacadeIntrusionJS(zone);
 
                 const baseBotInset = (state.bottom_type === 'inset' || (zone === 'main' && state.plinth_on && state.plinth_mode === 'between'));
                 const baseTopInset = (state.top_type === 'inset');
 
-                const botInsetLeft  = (leftSideInsetFac  && coversBottom) ? true : baseBotInset;
-                const botInsetRight = (rightSideInsetFac && coversBottom) ? true : baseBotInset;
-                const topInsetLeft  = (leftSideInsetFac  && coversTop)    ? true : baseTopInset;
-                const topInsetRight = (rightSideInsetFac && coversTop)    ? true : baseTopInset;
+                const leftSideInsetFac  = facInfo.enabled && ['inset', 'inset_sides', 'inset_left'].includes(facInfo.mount);
+                const rightSideInsetFac = facInfo.enabled && ['inset', 'inset_sides', 'inset_right'].includes(facInfo.mount);
+
+                const botInsetLeft  = (leftSideInsetFac  && facInfo.coversBottom) ? true : baseBotInset;
+                const botInsetRight = (rightSideInsetFac && facInfo.coversBottom) ? true : baseBotInset;
+                const topInsetLeft  = (leftSideInsetFac  && facInfo.coversTop)    ? true : baseTopInset;
+                const topInsetRight = (rightSideInsetFac && facInfo.coversTop)    ? true : baseTopInset;
 
                 const leftOverlayStep  = (!leftSideInsetFac  && (!botInsetLeft  || !topInsetLeft))  ? stepMm : 0.0;
                 const rightOverlayStep = (!rightSideInsetFac && (!botInsetRight || !topInsetRight)) ? stepMm : 0.0;
 
-                const sideY0Left  = coversLeft  ? (safeInnerY + leftOverlayStep)  : (carcassY0 + leftOverlayStep);
-                const sideY0Right = coversRight ? (safeInnerY + rightOverlayStep) : (carcassY0 + rightOverlayStep);
+                const safeY = facInfo.safeInnerY;
+                const sideY0Left  = facInfo.coversLeft  ? (safeY + leftOverlayStep)  : (carcassY0 + leftOverlayStep);
+                const sideY0Right = facInfo.coversRight ? (safeY + rightOverlayStep) : (carcassY0 + rightOverlayStep);
                 const deepestSideY0 = Math.max(sideY0Left, sideY0Right);
 
                 const anyBotInset = botInsetLeft || botInsetRight;
                 const allBotInset = botInsetLeft && botInsetRight;
                 let botY0;
                 if (allBotInset) {
-                  botY0 = Math.max(deepestSideY0 + stepMm, coversBottom ? safeInnerY : carcassY0);
+                  botY0 = Math.max(deepestSideY0 + stepMm, facInfo.coversBottom ? safeY : carcassY0);
                 } else if (anyBotInset) {
                   botY0 = Math.max(
-                    coversLeft ? safeInnerY : carcassY0,
-                    coversRight ? safeInnerY : carcassY0,
-                    coversBottom ? safeInnerY : carcassY0
+                    facInfo.coversLeft ? safeY : carcassY0,
+                    facInfo.coversRight ? safeY : carcassY0,
+                    facInfo.coversBottom ? safeY : carcassY0
                   );
                 } else {
                   botY0 = Math.max(
-                    coversLeft ? safeInnerY : carcassY0,
-                    coversRight ? safeInnerY : carcassY0,
+                    facInfo.coversLeft ? safeY : carcassY0,
+                    facInfo.coversRight ? safeY : carcassY0,
                     (leftSideInsetFac || rightSideInsetFac) ? (carcassY0 + stepMm) : carcassY0
                   );
                 }
@@ -2364,23 +2633,32 @@ module YoProstirTools
                 const allTopInset = topInsetLeft && topInsetRight;
                 let topY0;
                 if (allTopInset) {
-                  topY0 = Math.max(deepestSideY0 + stepMm, coversTop ? safeInnerY : carcassY0);
+                  topY0 = Math.max(deepestSideY0 + stepMm, facInfo.coversTop ? safeY : carcassY0);
                 } else if (anyTopInset) {
                   topY0 = Math.max(
-                    coversLeft ? safeInnerY : carcassY0,
-                    coversRight ? safeInnerY : carcassY0,
-                    coversTop ? safeInnerY : carcassY0
+                    facInfo.coversLeft ? safeY : carcassY0,
+                    facInfo.coversRight ? safeY : carcassY0,
+                    facInfo.coversTop ? safeY : carcassY0
                   );
                 } else {
                   topY0 = Math.max(
-                    coversLeft ? safeInnerY : carcassY0,
-                    coversRight ? safeInnerY : carcassY0,
+                    facInfo.coversLeft ? safeY : carcassY0,
+                    facInfo.coversRight ? safeY : carcassY0,
                     (leftSideInsetFac || rightSideInsetFac) ? (carcassY0 + stepMm) : carcassY0
                   );
                 }
 
                 const horizDeepest = Math.max(botY0, topY0);
-                return Math.max(horizDeepest, safeInnerY);
+                return {
+                  facInfo,
+                  botInsetLeft,
+                  botInsetRight,
+                  topInsetLeft,
+                  topInsetRight,
+                  horizDeepest,
+                  safeInnerY: safeY,
+                  chamberFrontY: Math.max(horizDeepest, safeY)
+                };
               }
 
               function getMainInnerBackYJS() {
@@ -2404,16 +2682,25 @@ module YoProstirTools
               function syncHorizontalLocks() {
                 const fm = state.facades_main;
                 const fe = state.facades_ent;
+                const dm = state.drawer_mod;
+                const dmAny = drawerModHasAnyActiveSectionJS();
 
-                const sideInsetMounts = ['inset_sides'];
-                const mainCovBot = fm.enabled && sideInsetMounts.includes(fm.mount) && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'bottom');
-                const mainCovTop = fm.enabled && sideInsetMounts.includes(fm.mount) && (fm.overlay_horiz === 'both' || fm.overlay_horiz === 'top');
+                const sideInsetMounts = ['inset_sides', 'inset_left', 'inset_right'];
+                const fmOh = fm.mount === 'inset_sides' ? fm.overlay_horiz : 'both';
+                const feOh = fe.mount === 'inset_sides' ? fe.overlay_horiz : 'both';
+                const dmOh = dm.overlay_mode === 'inset_sides' ? dm.overlay_horiz : 'both';
 
-                const entCovBot = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'bottom');
-                const entCovTop = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (fe.overlay_horiz === 'both' || fe.overlay_horiz === 'top');
+                const mainCovBot = fm.enabled && sideInsetMounts.includes(fm.mount) && (fmOh === 'both' || fmOh === 'bottom');
+                const mainCovTop = fm.enabled && sideInsetMounts.includes(fm.mount) && (fmOh === 'both' || fmOh === 'top');
 
-                const lockBottom = mainCovBot || entCovBot;
-                const lockTop    = mainCovTop || entCovTop;
+                const entCovBot = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (feOh === 'both' || feOh === 'bottom');
+                const entCovTop = state.entresol_on && fe.enabled && sideInsetMounts.includes(fe.mount) && (feOh === 'both' || feOh === 'top');
+
+                const dmCovBot = dmAny && dm.drawer_mount === 'overlay' && sideInsetMounts.includes(dm.overlay_mode) && (dmOh === 'both' || dmOh === 'bottom');
+                const dmCovTop = dmAny && dm.drawer_mount === 'overlay' && sideInsetMounts.includes(dm.overlay_mode) && (dmOh === 'both' || dmOh === 'top');
+
+                const lockBottom = mainCovBot || entCovBot || dmCovBot;
+                const lockTop    = mainCovTop || entCovTop || dmCovTop;
 
                 const segBot = document.getElementById('seg_bottom_type');
                 if (segBot) {
@@ -2464,9 +2751,10 @@ module YoProstirTools
                 const t = parseFloat(document.getElementById('thickness').value) || 18;
                 const ph = state.plinth_on ? (parseFloat(document.getElementById('plinth_h').value) || 0) : 0;
 
-                const botInset = (state.bottom_type === 'inset' || (state.plinth_on && state.plinth_mode === 'between'));
-                const topInset = (state.top_type === 'inset');
-                const maxMainH = MAX_PART_LEN + (botInset ? 0 : t) + (topInset ? 0 : t) - ((state.plinth_on && state.plinth_mode === 'between') ? ph : 0);
+                const mainCgeo = computeZoneCarcassFrontGeometryJS('main');
+                const maxMainHL = MAX_PART_LEN + (mainCgeo.botInsetLeft  ? 0 : t) + (mainCgeo.topInsetLeft  ? 0 : t) - ((state.plinth_on && state.plinth_mode === 'between') ? ph : 0);
+                const maxMainHR = MAX_PART_LEN + (mainCgeo.botInsetRight ? 0 : t) + (mainCgeo.topInsetRight ? 0 : t) - ((state.plinth_on && state.plinth_mode === 'between') ? ph : 0);
+                const maxMainH  = Math.min(maxMainHL, maxMainHR);
 
                 const hInput = document.getElementById('h');
                 hInput.max = maxMainH;
@@ -2474,9 +2762,10 @@ module YoProstirTools
                   hInput.value = maxMainH;
                 }
 
-                const entBotInset = (state.bottom_type === 'inset');
-                const entTopInset = (state.top_type === 'inset');
-                const maxEntH = MAX_PART_LEN + (entBotInset ? 0 : t) + (entTopInset ? 0 : t);
+                const entCgeo = computeZoneCarcassFrontGeometryJS('ent');
+                const maxEntHL = MAX_PART_LEN + (entCgeo.botInsetLeft  ? 0 : t) + (entCgeo.topInsetLeft  ? 0 : t);
+                const maxEntHR = MAX_PART_LEN + (entCgeo.botInsetRight ? 0 : t) + (entCgeo.topInsetRight ? 0 : t);
+                const maxEntH  = Math.min(maxEntHL, maxEntHR);
 
                 const ehInput = document.getElementById('entresol_h');
                 ehInput.max = maxEntH;
@@ -2557,6 +2846,7 @@ module YoProstirTools
                 btn.classList.add('active');
                 if (key === 'div_main' || key === 'div_entresol') {
                   state.active_shelf_sec = 0;
+                  state.active_drawer_sec = 0;
                 }
                 enforcePartLimits();
                 updateVisibility();
@@ -2673,76 +2963,137 @@ module YoProstirTools
                 sync();
               }
 
-              function computeDrawerSummaryJS() {
+              // ---------------------------------------------------------------
+              // РОЗРАХУНОК ТА ІНТЕРФЕЙС МОДУЛЯ ШУХЛЯД ПО СЕКЦІЯХ
+              // ---------------------------------------------------------------
+              function computeSectionDrawerSummaryJS(secIdx) {
                 const dm = state.drawer_mod;
+                const scfg = dm.sections[secIdx];
+                const isOverlay = (dm.drawer_mount === 'overlay');
                 const secWidths = getZoneSectionWidths('main');
-                if (dm.section_idx >= secWidths.length) dm.section_idx = 0;
+                const numSecs = secWidths.length;
 
-                const secW = secWidths[dm.section_idx] || 0;
+                const secW = secWidths[secIdx] || 0;
                 const boardT = parseFloat(document.getElementById('thickness').value) || 18;
                 const h = parseFloat(document.getElementById('h').value) || 2100;
+                const ph = state.plinth_on ? (parseFloat(document.getElementById('plinth_h').value) || 0) : 0;
                 const stepMm = document.getElementById('inset_step_on').checked ? 1.0 : 0.0;
                 const innerBackY = getMainInnerBackYJS();
+                const mainCgeo = computeZoneCarcassFrontGeometryJS('main');
 
-                const leftT = dm.has_left ? (parseFloat(dm.side_left_t) || 0) : 0;
-                const rightT = dm.has_right ? (parseFloat(dm.side_right_t) || 0) : 0;
+                const leftT = scfg.has_left ? (parseFloat(scfg.side_left_t) || 0) : 0;
+                const rightT = scfg.has_right ? (parseFloat(scfg.side_right_t) || 0) : 0;
 
                 const lw = Math.max(0, secW - leftT - rightT);
                 const skw = Math.max(0, lw - 49.0);
 
-                const chamberFrontY = getZoneSafeInnerYJS('main');
-                const modY0 = chamberFrontY + (parseFloat(dm.front_recess) || 0);
-                const postY0 = modY0 + ((dm.has_top || dm.has_bottom) ? stepMm : 0.0);
-                const hasAnyPost = (dm.has_left && leftT > 0.1) || (dm.has_right && rightT > 0.1);
-                const facY0 = postY0 + (hasAnyPost ? stepMm : 0.0);
+                const chamberFrontY = mainCgeo.chamberFrontY;
+                const recess = isOverlay ? 0.0 : (parseFloat(scfg.front_recess) || 0);
+                const modY0 = chamberFrontY + recess;
                 const modDepth = Math.max(0, innerBackY - modY0);
-                const availBoxD = innerBackY - facY0 - (parseFloat(dm.facade_t) || 18) - 5.0;
 
+                const facadeT = parseFloat(dm.facade_t) || 18;
+                const n = Math.max(1, parseInt(scfg.num_drawers, 10) || 4);
+                const gBetween = parseFloat(scfg.gap_between) || 0;
+                const fixedSizes = scfg.fixed_sizes || [];
+
+                const chamberH = Math.max(0, h - 2 * boardT);
+                const fullHeight = isOverlay && !!scfg.full_height;
+                const zStart = fullHeight ? 0.0 : Math.min(chamberH, Math.max(0, parseFloat(scfg.z_start) || 0));
+                const zTop   = fullHeight ? chamberH : Math.min(chamberH, Math.max(50, parseFloat(scfg.z_top) || 800));
+
+                const capZ0 = scfg.has_top ? (zTop - boardT) : zTop;
+                const botZ1 = scfg.has_bottom ? (zStart + boardT) : zStart;
+                const openingH = Math.max(0, capZ0 - botZ1);
+
+                let boxY0, facHeights, innerRefH, validVert;
+                if (isOverlay) {
+                  const facY0 = mainCgeo.facInfo.fy0;
+                  boxY0 = facY0 + facadeT;
+
+                  const carcassZ1 = ph + h;
+                  const insetZ0 = ph + boardT;
+                  const ovMode = dm.overlay_mode || 'overlay';
+                  const oh = (ovMode === 'inset_sides') ? (dm.overlay_horiz || 'both') : 'both';
+                  let openZ0 = 0.0;
+                  let openZ1 = carcassZ1;
+                  if (ovMode !== 'overlay') {
+                    openZ0 = (oh === 'both' || oh === 'bottom') ? 0.0 : insetZ0;
+                    openZ1 = (oh === 'both' || oh === 'top') ? carcassZ1 : (carcassZ1 - boardT);
+                  }
+                  const gTop = parseFloat(dm.ov_gap_top) || 0;
+                  const gBot = parseFloat(dm.ov_gap_bottom) || 0;
+
+                  const zoneZ0 = (zStart <= 0.1) ? (openZ0 + gBot) : (insetZ0 + zStart + 1.5);
+                  const zoneZ1 = ((chamberH - zTop) <= 0.1) ? (openZ1 - gTop) : (insetZ0 + zTop - 1.5);
+                  const availFacH = zoneZ1 - zoneZ0;
+                  facHeights = computeSegmentSizesJS(availFacH, n, gBetween, fixedSizes);
+
+                  const innerNetH = openingH - 6.0 - (n - 1) * gBetween;
+                  innerRefH = innerNetH > 0 ? (innerNetH / n) : 0;
+                  validVert = !!facHeights && Math.min(...facHeights) > 35 && innerRefH > 35;
+                } else {
+                  const postY0 = modY0 + ((scfg.has_top || scfg.has_bottom) ? stepMm : 0.0);
+                  const hasAnyPost = (scfg.has_left && leftT > 0.1) || (scfg.has_right && rightT > 0.1);
+                  const facY0 = postY0 + (hasAnyPost ? stepMm : 0.0);
+                  boxY0 = facY0 + facadeT;
+
+                  const gTop = parseFloat(scfg.gap_top) || 0;
+                  const gBot = parseFloat(scfg.gap_bottom) || 0;
+                  const availFacH = openingH - gBot - gTop;
+                  facHeights = computeSegmentSizesJS(availFacH, n, gBetween, fixedSizes);
+                  innerRefH = facHeights ? facHeights[0] : 0;
+                  validVert = !!facHeights && Math.min(...facHeights) > 35;
+                }
+
+                const availBoxD = innerBackY - boxY0 - 5.0;
                 let nl = 250;
-                if (dm.nl_mode === 'auto') {
+                if (scfg.nl_mode === 'auto') {
                   const stds = [550, 500, 450, 400, 350, 300, 270, 250];
                   nl = stds.find(len => (len - 10) <= availBoxD) || 250;
                 } else {
-                  nl = parseFloat(dm.nl_mode) || 450;
+                  nl = parseFloat(scfg.nl_mode) || 450;
                 }
                 const skl = nl - 10;
 
-                const chamberH = Math.max(0, h - 2 * boardT);
-                const zStart = Math.max(0, parseFloat(dm.z_start) || 0);
-                const zTop = Math.min(chamberH, parseFloat(dm.z_top) || 800);
-                const capZ0 = dm.has_top ? (zTop - boardT) : zTop;
-                const botZ1 = dm.has_bottom ? (zStart + boardT) : zStart;
-                const openingH = Math.max(0, capZ0 - botZ1);
-
-                const n = Math.max(1, parseInt(dm.num_drawers, 10) || 4);
-                const gBetween = parseFloat(dm.gap_between) || 0;
-                const gTop = parseFloat(dm.gap_top) || 0;
-                const gBot = parseFloat(dm.gap_bottom) || 0;
-
-                const netFacH = openingH - gBot - gTop - (n - 1) * gBetween;
-                const facH = netFacH > 0 ? (netFacH / n) : 0;
-                const sideH = facH > 0 ? Math.max(45, facH - 24.5 + 12 - 30) : 0;
+                const manualSideH = parseFloat(scfg.box_side_h);
+                const sideH = (!isNaN(manualSideH) && manualSideH > 0)
+                  ? Math.max(30, manualSideH)
+                  : (innerRefH > 0 ? Math.max(45, innerRefH - 24.5 + 12 - 30) : 0);
+                const backH = sideH > 0 ? Math.max(18, sideH - 12.0 - 1.0) : 0;
 
                 return {
                   secWidths,
+                  numSecs,
                   secW,
                   lw,
                   skw,
                   nl,
                   skl,
                   modDepth,
-                  chamberH,
-                  zTop,
-                  facH,
+                  facHeights: facHeights || [],
                   sideH,
-                  valid: (lw > 60 && modDepth > 150 && netFacH > n * 35)
+                  backH,
+                  valid: (lw > 60 && modDepth > 150 && validVert)
                 };
+              }
+
+              function switchDrawerSec(secIdx) {
+                state.active_drawer_sec = secIdx;
+                renderDrawerModule();
               }
 
               function renderDrawerModule() {
                 const dm = state.drawer_mod;
                 const box = document.getElementById('drawer_mod_container');
-                const info = computeDrawerSummaryJS();
+                const secWidths = getZoneSectionWidths('main');
+                if (state.active_drawer_sec >= secWidths.length) state.active_drawer_sec = 0;
+
+                const secIdx = state.active_drawer_sec;
+                const scfg = dm.sections[secIdx];
+                const info = computeSectionDrawerSummaryJS(secIdx);
+                const isOverlay = (dm.drawer_mount === 'overlay');
+                const ph = state.plinth_on ? (parseFloat(document.getElementById('plinth_h').value) || 0) : 0;
 
                 let html = `
                   <div class="row">
@@ -2755,118 +3106,305 @@ module YoProstirTools
                 `;
 
                 if (dm.enabled) {
-                  if (info.secWidths.length > 1) {
-                    html += `<div class="sec-tabs">`;
-                    info.secWidths.forEach((sw, idx) => {
-                      html += `<div class="sec-tab ${idx === dm.section_idx ? 'active' : ''}" onclick="setDrawerField('section_idx', ${idx}, true)">Секція ${idx + 1} (${sw} мм)</div>`;
+                  html += `
+                    <div class="row">
+                      <label>Посадка фасадів шухляд</label>
+                      <div class="seg">
+                        <button class="${!isOverlay ? 'active' : ''}" onclick="setDrawerMount('inset')">Внутрішні (вкладні)</button>
+                        <button class="${isOverlay ? 'active' : ''}" onclick="setDrawerMount('overlay')">Накладні на корпус</button>
+                      </div>
+                    </div>
+                  `;
+
+                  if (isOverlay) {
+                    const plinthPreset = (state.plinth_on && ph > 0)
+                      ? `<button class="preset-btn" onclick="setDrawerField('ov_gap_bottom', ${ph}, true)" title="Висота цоколя">${ph}</button>`
+                      : '';
+
+                    html += `
+                      <div class="row">
+                        <label>Система відкривання (зазор від корпусу)</label>
+                        <div class="seg">
+                          <button class="${dm.overlay_system === 'blumotion' ? 'active' : ''}" onclick="setDrawerField('overlay_system', 'blumotion', true)">Blumotion (2.5 мм)</button>
+                          <button class="${dm.overlay_system === 'tip_on' ? 'active' : ''}" onclick="setDrawerField('overlay_system', 'tip_on', true)">Tip-On (3.5 мм)</button>
+                        </div>
+                      </div>
+
+                      <div class="row">
+                        <label>Накладання по периметру шафи</label>
+                        <div class="seg">
+                          <button class="${dm.overlay_mode === 'overlay' ? 'active' : ''}" onclick="setDrawerOverlayMode('overlay')">На весь корпус</button>
+                          <button class="${dm.overlay_mode === 'inset_sides' ? 'active' : ''}" onclick="setDrawerOverlayMode('inset_sides')">Між стійками</button>
+                          <button class="${dm.overlay_mode === 'inset_left' ? 'active' : ''}" onclick="setDrawerOverlayMode('inset_left')">Вкл. зліва</button>
+                          <button class="${dm.overlay_mode === 'inset_right' ? 'active' : ''}" onclick="setDrawerOverlayMode('inset_right')">Вкл. справа</button>
+                        </div>
+                      </div>
+                    `;
+
+                    if (dm.overlay_mode === 'inset_sides') {
+                      html += `
+                        <div class="row">
+                          <label>Накладання по висоті (дно / кришка)</label>
+                          <div class="seg">
+                            <button class="${dm.overlay_horiz === 'both' ? 'active' : ''}" onclick="setDrawerOverlayHoriz('both')">Дно і кришка</button>
+                            <button class="${dm.overlay_horiz === 'bottom' ? 'active' : ''}" onclick="setDrawerOverlayHoriz('bottom')">Тільки дно</button>
+                            <button class="${dm.overlay_horiz === 'top' ? 'active' : ''}" onclick="setDrawerOverlayHoriz('top')">Тільки кришка</button>
+                          </div>
+                        </div>
+                      `;
+                    }
+
+                    html += `
+                      <div class="fac-grid" style="margin-bottom:8px;">
+                        <div class="fac-field">
+                          <label>Зліва (мм)</label>
+                          <div class="fac-field-row">
+                            <input type="number" min="0" step="0.5" value="${dm.ov_gap_left}" oninput="setDrawerField('ov_gap_left', parseFloat(this.value)||0, false)">
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_left', 0, true)">0</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_left', 1.5, true)">1.5</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_left', 3, true)">3</button>
+                          </div>
+                        </div>
+                        <div class="fac-field">
+                          <label>Справа (мм)</label>
+                          <div class="fac-field-row">
+                            <input type="number" min="0" step="0.5" value="${dm.ov_gap_right}" oninput="setDrawerField('ov_gap_right', parseFloat(this.value)||0, false)">
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_right', 0, true)">0</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_right', 1.5, true)">1.5</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_right', 3, true)">3</button>
+                          </div>
+                        </div>
+                        <div class="fac-field">
+                          <label>Зверху (мм)</label>
+                          <div class="fac-field-row">
+                            <input type="number" min="0" step="0.5" value="${dm.ov_gap_top}" oninput="setDrawerField('ov_gap_top', parseFloat(this.value)||0, false)">
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_top', 0, true)">0</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_top', 1.5, true)">1.5</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_top', 3, true)">3</button>
+                          </div>
+                        </div>
+                        <div class="fac-field">
+                          <label>Знизу від підлоги (мм)</label>
+                          <div class="fac-field-row">
+                            <input type="number" min="0" step="0.5" value="${dm.ov_gap_bottom}" oninput="setDrawerField('ov_gap_bottom', parseFloat(this.value)||0, false)">
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_bottom', 0, true)">0</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_bottom', 1.5, true)">1.5</button>
+                            <button class="preset-btn" onclick="setDrawerField('ov_gap_bottom', 3, true)">3</button>
+                            ${plinthPreset}
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  }
+
+                  if (secWidths.length > 1) {
+                    html += `<div class="sec-tabs section-divider">`;
+                    secWidths.forEach((sw, idx) => {
+                      const sItem = dm.sections[idx];
+                      const badge = sItem && sItem.enabled ? `${sItem.num_drawers} шт` : 'немає';
+                      html += `<div class="sec-tab ${idx === secIdx ? 'active' : ''}" onclick="switchDrawerSec(${idx})">Секція ${idx + 1} (${sw} мм • ${badge})</div>`;
                     });
                     html += `</div>`;
                   }
 
+                  const secLabel = secWidths.length > 1 ? `Секція ${secIdx + 1}` : 'шафі';
                   html += `
-                    <div class="row">
-                      <label>Низ / Верх модуля шухляд (мм)</label>
-                      <div style="display:flex; gap:6px;">
-                        <input type="number" min="0" step="1" value="${dm.z_start}" style="width:62px;" title="Низ модуля від внутрішнього дна" oninput="setDrawerField('z_start', parseFloat(this.value)||0, false)">
-                        <input type="number" min="50" step="1" value="${dm.z_top}" style="width:62px;" title="Верх модуля шухляд" oninput="setDrawerField('z_top', parseFloat(this.value)||800, false)">
-                      </div>
-                    </div>
-                    <div class="presets">
-                      <button class="preset-btn" onclick="setDrawerTopPreset(600)">верх 600</button>
-                      <button class="preset-btn" onclick="setDrawerTopPreset(750)">верх 750</button>
-                      <button class="preset-btn" onclick="setDrawerTopPreset(800)">верх 800</button>
-                      <button class="preset-btn" onclick="setDrawerTopPreset(950)">верх 950</button>
-                    </div>
-
-                    <div style="font-size:11px; color:#475569; margin-top:4px;">Елементи каркаса модуля (під напрямні та захист від пилу):</div>
-                    <div class="rebate-grid" style="margin-bottom:8px;">
-                      <label class="chk"><input type="checkbox" ${dm.has_left ? 'checked' : ''} onchange="setDrawerField('has_left', this.checked, true)"> Ліва стійка</label>
-                      <label class="chk"><input type="checkbox" ${dm.has_right ? 'checked' : ''} onchange="setDrawerField('has_right', this.checked, true)"> Права стійка</label>
-                      <label class="chk"><input type="checkbox" ${dm.has_top ? 'checked' : ''} onchange="setDrawerField('has_top', this.checked, true)"> Кришка модуля</label>
-                      <label class="chk"><input type="checkbox" ${dm.has_bottom ? 'checked' : ''} onchange="setDrawerField('has_bottom', this.checked, true)"> Дно модуля</label>
-                    </div>
-                  `;
-
-                  if (dm.has_left) {
-                    html += `
+                    <div class="sub-panel">
                       <div class="row">
-                        <label>Стійка модуля ліва (відступ під завіси)</label>
+                        <label style="font-weight:600;">Шухляди у ${secLabel} (${secWidths[secIdx]} мм)</label>
                         <div class="seg">
-                          <button class="${dm.side_left_t === 18 ? 'active' : ''}" onclick="setDrawerField('side_left_t', 18, true)">18 мм</button>
-                          <button class="${dm.side_left_t === 36 ? 'active' : ''}" onclick="setDrawerField('side_left_t', 36, true)">36 мм (×2)</button>
+                          <button class="${!scfg.enabled ? 'active' : ''}" onclick="setSectionDrawerField('enabled', false, true)">Ні</button>
+                          <button class="${scfg.enabled ? 'active' : ''}" onclick="setSectionDrawerField('enabled', true, true)">Так</button>
                         </div>
                       </div>
-                    `;
-                  }
+                  `;
 
-                  if (dm.has_right) {
+                  if (scfg.enabled) {
+                    if (isOverlay) {
+                      html += `
+                        <div class="row">
+                          <label class="chk">
+                            <input type="checkbox" ${scfg.full_height ? 'checked' : ''} onchange="setSectionDrawerField('full_height', this.checked, true)">
+                            <span>На всю висоту корпусу (якщо ні — задається діапазон Низ / Верх)</span>
+                          </label>
+                        </div>
+                      `;
+                    }
+
+                    if (!scfg.full_height || !isOverlay) {
+                      html += `
+                        <div class="row">
+                          <label>Низ / Верх блоку шухляд (мм)</label>
+                          <div style="display:flex; gap:6px;">
+                            <input type="number" min="0" step="1" value="${scfg.z_start}" style="width:62px;" title="Низ модуля від внутрішнього дна" oninput="setSectionDrawerField('z_start', parseFloat(this.value)||0, false)">
+                            <input type="number" min="50" step="1" value="${scfg.z_top}" style="width:62px;" title="Верх модуля шухляд" oninput="setSectionDrawerField('z_top', parseFloat(this.value)||800, false)">
+                          </div>
+                        </div>
+                        <div class="presets">
+                          <button class="preset-btn" onclick="setSectionDrawerTopPreset(500)">верх 500</button>
+                          <button class="preset-btn" onclick="setSectionDrawerTopPreset(600)">верх 600</button>
+                          <button class="preset-btn" onclick="setSectionDrawerTopPreset(750)">верх 750</button>
+                          <button class="preset-btn" onclick="setSectionDrawerTopPreset(800)">верх 800</button>
+                          <button class="preset-btn" onclick="setSectionDrawerTopPreset(950)">верх 950</button>
+                        </div>
+                      `;
+                    }
+
+                    html += `
+                      <div style="font-size:11px; color:#475569; margin-top:4px;">Каркас блоку шухляд у секції (під напрямні та захист від пилу):</div>
+                      <div class="rebate-grid" style="margin-bottom:8px;">
+                        <label class="chk"><input type="checkbox" ${scfg.has_left ? 'checked' : ''} onchange="setSectionDrawerField('has_left', this.checked, true)"> Ліва стійка</label>
+                        <label class="chk"><input type="checkbox" ${scfg.has_right ? 'checked' : ''} onchange="setSectionDrawerField('has_right', this.checked, true)"> Права стійка</label>
+                        <label class="chk"><input type="checkbox" ${scfg.has_top ? 'checked' : ''} onchange="setSectionDrawerField('has_top', this.checked, true)"> Кришка модуля</label>
+                        <label class="chk"><input type="checkbox" ${scfg.has_bottom ? 'checked' : ''} onchange="setSectionDrawerField('has_bottom', this.checked, true)"> Дно модуля</label>
+                      </div>
+                    `;
+
+                    if (scfg.has_left) {
+                      html += `
+                        <div class="row">
+                          <label>Стійка модуля ліва (відступ під завіси)</label>
+                          <div class="seg">
+                            <button class="${scfg.side_left_t === 18 ? 'active' : ''}" onclick="setSectionDrawerField('side_left_t', 18, true)">18 мм</button>
+                            <button class="${scfg.side_left_t === 36 ? 'active' : ''}" onclick="setSectionDrawerField('side_left_t', 36, true)">36 мм (×2)</button>
+                          </div>
+                        </div>
+                      `;
+                    }
+
+                    if (scfg.has_right) {
+                      html += `
+                        <div class="row">
+                          <label>Стійка модуля права (відступ під завіси)</label>
+                          <div class="seg">
+                            <button class="${scfg.side_right_t === 18 ? 'active' : ''}" onclick="setSectionDrawerField('side_right_t', 18, true)">18 мм</button>
+                            <button class="${scfg.side_right_t === 36 ? 'active' : ''}" onclick="setSectionDrawerField('side_right_t', 36, true)">36 мм (×2)</button>
+                          </div>
+                        </div>
+                      `;
+                    }
+
+                    if (!isOverlay) {
+                      html += `
+                        <div class="row">
+                          <label>Втоплення спереду (мм)</label>
+                          <input type="number" min="0" step="1" value="${scfg.front_recess}" style="width:75px;" oninput="setSectionDrawerField('front_recess', parseFloat(this.value)||0, false)">
+                        </div>
+                        <div class="presets">
+                          <button class="preset-btn" onclick="setSectionDrawerField('front_recess', 0, true)">0 мм</button>
+                          <button class="preset-btn" onclick="setSectionDrawerField('front_recess', 25, true)">25 мм</button>
+                          <button class="preset-btn" onclick="setSectionDrawerField('front_recess', 50, true)">50 мм</button>
+                          <button class="preset-btn" onclick="setSectionDrawerField('front_recess', 100, true)">100 мм</button>
+                        </div>
+                      `;
+                    }
+
                     html += `
                       <div class="row">
-                        <label>Стійка модуля права (відступ під завіси)</label>
-                        <div class="seg">
-                          <button class="${dm.side_right_t === 18 ? 'active' : ''}" onclick="setDrawerField('side_right_t', 18, true)">18 мм</button>
-                          <button class="${dm.side_right_t === 36 ? 'active' : ''}" onclick="setDrawerField('side_right_t', 36, true)">36 мм (×2)</button>
+                        <label>Кількість шухляд / Напрямна NL</label>
+                        <div style="display:flex; gap:6px;">
+                          <input type="number" min="1" max="12" step="1" value="${scfg.num_drawers}" style="width:52px;" onchange="changeSectionDrawerCount(this.value)">
+                          <select style="width:82px;" onchange="setSectionDrawerField('nl_mode', this.value, true)">
+                            <option value="auto" ${scfg.nl_mode === 'auto' ? 'selected' : ''}>Авто NL</option>
+                            <option value="550" ${scfg.nl_mode === '550' ? 'selected' : ''}>550 мм</option>
+                            <option value="500" ${scfg.nl_mode === '500' ? 'selected' : ''}>500 мм</option>
+                            <option value="450" ${scfg.nl_mode === '450' ? 'selected' : ''}>450 мм</option>
+                            <option value="400" ${scfg.nl_mode === '400' ? 'selected' : ''}>400 мм</option>
+                            <option value="350" ${scfg.nl_mode === '350' ? 'selected' : ''}>350 мм</option>
+                            <option value="300" ${scfg.nl_mode === '300' ? 'selected' : ''}>300 мм</option>
+                            <option value="270" ${scfg.nl_mode === '270' ? 'selected' : ''}>270 мм</option>
+                            <option value="250" ${scfg.nl_mode === '250' ? 'selected' : ''}>250 мм</option>
+                          </select>
                         </div>
                       </div>
+
+                      <div class="row">
+                        <label>Висота боковини ящика (пусто = авто, задня ст. = -13 мм)</label>
+                        <input type="number" min="30" step="1" placeholder="Авто" value="${scfg.box_side_h || ''}" style="width:85px;" oninput="setSectionDrawerBoxSideH(this.value, false)">
+                      </div>
+                      <div class="presets">
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH('', true)">Авто</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(80, true)">80</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(100, true)">100</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(120, true)">120</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(150, true)">150</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(180, true)">180</button>
+                        <button class="preset-btn" onclick="setSectionDrawerBoxSideH(200, true)">200</button>
+                      </div>
                     `;
+
+                    if (isOverlay) {
+                      html += `
+                        <div class="row">
+                          <label>Зазор між фасадами шухляд по висоті (мм)</label>
+                          <input type="number" min="0" step="0.5" value="${scfg.gap_between}" style="width:75px;" oninput="setSectionDrawerField('gap_between', parseFloat(this.value)||0, false)">
+                        </div>
+                      `;
+                    } else {
+                      html += `
+                        <div class="row">
+                          <label>Відкривання (зазори по висоті)</label>
+                          <div class="seg">
+                            <button class="${scfg.opening_system === 'handle' ? 'active' : ''}" onclick="setSectionDrawerOpening('handle')">За фасад (30 мм)</button>
+                            <button class="${scfg.opening_system === 'tip_on' ? 'active' : ''}" onclick="setSectionDrawerOpening('tip_on')">Tip-On (3 мм)</button>
+                          </div>
+                        </div>
+
+                        <div class="row">
+                          <label>Зазори: між / зверху / знизу (мм)</label>
+                          <div style="display:flex; gap:4px;">
+                            <input type="number" min="0" step="0.5" value="${scfg.gap_between}" style="width:44px;" title="Між фасадами" oninput="setSectionDrawerField('gap_between', parseFloat(this.value)||0, false)">
+                            <input type="number" min="0" step="0.5" value="${scfg.gap_top}" style="width:44px;" title="Під кришкою модуля" oninput="setSectionDrawerField('gap_top', parseFloat(this.value)||0, false)">
+                            <input type="number" min="0" step="0.5" value="${scfg.gap_bottom}" style="width:44px;" title="Знизу першого фасаду" oninput="setSectionDrawerField('gap_bottom', parseFloat(this.value)||0, false)">
+                          </div>
+                        </div>
+                      `;
+                    }
+
+                    html += `
+                      <div class="sub-title" style="margin-top:8px;">Висота фасадів шухляд (знизу вгору, пусто = авто)</div>
+                    `;
+                    for (let i = 0; i < scfg.num_drawers; i++) {
+                      const calcH = info.facHeights[i] ? (info.facHeights[i].toFixed(1).replace(/\.0$/, '') + ' мм') : '—';
+                      html += `
+                        <div class="dr-fac-row">
+                          <span style="font-size:12px;">Шухляда ${i + 1}:</span>
+                          <input type="number" min="36" step="0.5" placeholder="Авто" value="${scfg.fixed_sizes[i] || ''}" oninput="updateSectionDrawerFixedSize(${i}, this.value)">
+                          <span class="gap-badge">${calcH}</span>
+                        </div>
+                      `;
+                    }
+
+                    html += `<div class="calc-box" id="drawer_calc_info"></div>`;
+                  } else {
+                    html += `<div style="font-size:11px; color:#64748b;">У цій секції шухляд немає (можна заповнити полицями).</div>`;
                   }
 
-                  html += `
-                    <div class="row">
-                      <label>Втоплення спереду (мм)</label>
-                      <input type="number" min="0" step="1" value="${dm.front_recess}" style="width:75px;" oninput="setDrawerField('front_recess', parseFloat(this.value)||0, false)">
-                    </div>
-                    <div class="presets">
-                      <button class="preset-btn" onclick="setDrawerField('front_recess', 25, true)">25 мм</button>
-                      <button class="preset-btn" onclick="setDrawerField('front_recess', 50, true)">50 мм</button>
-                      <button class="preset-btn" onclick="setDrawerField('front_recess', 100, true)">100 мм</button>
-                    </div>
-
-                    <div class="row">
-                      <label>Кількість шухляд / Напрямна NL</label>
-                      <div style="display:flex; gap:6px;">
-                        <input type="number" min="1" max="12" step="1" value="${dm.num_drawers}" style="width:52px;" onchange="setDrawerField('num_drawers', parseInt(this.value,10)||4, true)">
-                        <select style="width:82px;" onchange="setDrawerField('nl_mode', this.value, true)">
-                          <option value="auto" ${dm.nl_mode === 'auto' ? 'selected' : ''}>Авто NL</option>
-                          <option value="500" ${dm.nl_mode === '500' ? 'selected' : ''}>500 мм</option>
-                          <option value="450" ${dm.nl_mode === '450' ? 'selected' : ''}>450 мм</option>
-                          <option value="400" ${dm.nl_mode === '400' ? 'selected' : ''}>400 мм</option>
-                          <option value="350" ${dm.nl_mode === '350' ? 'selected' : ''}>350 мм</option>
-                          <option value="300" ${dm.nl_mode === '300' ? 'selected' : ''}>300 мм</option>
-                          <option value="250" ${dm.nl_mode === '250' ? 'selected' : ''}>250 мм</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div class="row">
-                      <label>Відкривання (зазори по висоті)</label>
-                      <div class="seg">
-                        <button class="${dm.opening_system === 'handle' ? 'active' : ''}" onclick="setDrawerOpening('handle')">За фасад (30 мм)</button>
-                        <button class="${dm.opening_system === 'tip_on' ? 'active' : ''}" onclick="setDrawerOpening('tip_on')">Tip-On (3 мм)</button>
-                      </div>
-                    </div>
-
-                    <div class="row">
-                      <label>Зазори: між / зверху / знизу (мм)</label>
-                      <div style="display:flex; gap:4px;">
-                        <input type="number" min="0" step="0.5" value="${dm.gap_between}" style="width:44px;" title="Між фасадами" oninput="setDrawerField('gap_between', parseFloat(this.value)||0, false)">
-                        <input type="number" min="0" step="0.5" value="${dm.gap_top}" style="width:44px;" title="Під кришкою модуля" oninput="setDrawerField('gap_top', parseFloat(this.value)||0, false)">
-                        <input type="number" min="0" step="0.5" value="${dm.gap_bottom}" style="width:44px;" title="Знизу першого фасаду" oninput="setDrawerField('gap_bottom', parseFloat(this.value)||0, false)">
-                      </div>
-                    </div>
-
-                    <div class="calc-box" id="drawer_calc_info"></div>
-                  `;
+                  html += `</div>`;
                 }
 
                 box.innerHTML = html;
-                if (dm.enabled) refreshDrawerSummaryBox();
+                if (dm.enabled && scfg.enabled) refreshDrawerSummaryBox();
               }
 
               function refreshDrawerSummaryBox() {
+                const dm = state.drawer_mod;
+                if (!dm.enabled) return;
+                const secIdx = state.active_drawer_sec;
+                const scfg = dm.sections[secIdx];
+                if (!scfg || !scfg.enabled) return;
+
+                const info = computeSectionDrawerSummaryJS(secIdx);
+
+                const badges = document.querySelectorAll('#drawer_mod_container .dr-fac-row .gap-badge');
+                for (let i = 0; i < scfg.num_drawers; i++) {
+                  if (badges[i]) {
+                    badges[i].textContent = info.facHeights[i] ? (info.facHeights[i].toFixed(1).replace(/\.0$/, '') + ' мм') : '—';
+                  }
+                }
+
                 const el = document.getElementById('drawer_calc_info');
                 if (!el) return;
-                const info = computeDrawerSummaryJS();
                 if (!info.valid) {
                   el.innerHTML = '<span style="color:#dc2626; font-weight:600;">Недостатньо місця по висоті або глибині для шухляд!</span>';
                   return;
@@ -2874,42 +3412,91 @@ module YoProstirTools
                 el.innerHTML =
                   'Отвір LW: <strong>' + info.lw.toFixed(1).replace(/\.0$/, '') + ' мм</strong> • ' +
                   'Короб SKW × SKL: <strong>' + info.skw.toFixed(1).replace(/\.0$/, '') + ' × ' + info.skl + ' мм</strong> (NL ' + info.nl + ')<br>' +
-                  'Фасад шухляди (В): <strong>' + info.facH.toFixed(1) + ' мм</strong> • ' +
-                  'Боковина ящика: <strong>' + info.sideH.toFixed(1) + ' мм</strong>';
+                  'Боковина / Задня ст.: <strong>' + info.sideH.toFixed(1).replace(/\.0$/, '') + ' / ' + info.backH.toFixed(1).replace(/\.0$/, '') + ' мм</strong>';
               }
 
               function setDrawerEnabled(val) {
                 state.drawer_mod.enabled = val;
-                renderDrawerModule();
-                renderShelfZone();
-                sync();
-              }
-
-              function setDrawerTopPreset(val) {
-                state.drawer_mod.z_top = val;
-                renderDrawerModule();
-                renderShelfZone();
-                sync();
-              }
-
-              function setDrawerOpening(sys) {
-                const dm = state.drawer_mod;
-                dm.opening_system = sys;
-                if (sys === 'tip_on') {
-                  dm.gap_between = 3.0;
-                  dm.gap_top = 3.0;
-                  dm.gap_bottom = 3.0;
-                } else {
-                  dm.gap_between = 30;
-                  dm.gap_top = 30;
-                  dm.gap_bottom = 3;
+                if (val && !drawerModHasAnyActiveSectionJS()) {
+                  state.drawer_mod.sections[0].enabled = true;
                 }
+                enforcePartLimits();
+                renderDrawerModule();
+                renderShelfZone();
+                sync();
+              }
+
+              function setDrawerMount(mount) {
+                const dm = state.drawer_mod;
+                dm.drawer_mount = mount;
+                const numSecs = state.div_main + 1;
+                for (let i = 0; i < numSecs; i++) {
+                  const s = dm.sections[i];
+                  if (!s) continue;
+                  if (mount === 'overlay') {
+                    s.gap_between = 3.0;
+                    if (s.z_start === 0 && s.z_top === 800 && i === 0) {
+                      s.full_height = true;
+                    }
+                  } else {
+                    s.full_height = false;
+                    if (s.opening_system === 'tip_on') {
+                      s.gap_between = 3.0;
+                      s.gap_top = 3.0;
+                      s.gap_bottom = 3.0;
+                    } else {
+                      s.gap_between = 30.0;
+                      s.gap_top = 30.0;
+                      s.gap_bottom = 3.0;
+                    }
+                  }
+                }
+                if (mount === 'overlay') {
+                  applyDrawerOverlayDefaultGaps();
+                }
+                enforcePartLimits();
+                renderDrawerModule();
+                renderShelfZone();
+                sync();
+              }
+
+              function applyDrawerOverlayDefaultGaps() {
+                const dm = state.drawer_mod;
+                const m = dm.overlay_mode || 'overlay';
+                if (m !== 'inset_sides') dm.overlay_horiz = 'both';
+                const oh = dm.overlay_horiz || 'both';
+                if (m === 'overlay') {
+                  dm.ov_gap_left = 1.5;
+                  dm.ov_gap_right = 1.5;
+                  dm.ov_gap_top = 1.5;
+                  dm.ov_gap_bottom = 1.5;
+                } else {
+                  dm.ov_gap_left = (m === 'inset_sides' || m === 'inset_left') ? 3.0 : 1.5;
+                  dm.ov_gap_right = (m === 'inset_sides' || m === 'inset_right') ? 3.0 : 1.5;
+                  dm.ov_gap_top = (oh === 'both' || oh === 'top') ? 1.5 : 3.0;
+                  dm.ov_gap_bottom = (oh === 'both' || oh === 'bottom') ? 1.5 : 3.0;
+                }
+              }
+
+              function setDrawerOverlayMode(mode) {
+                state.drawer_mod.overlay_mode = mode;
+                applyDrawerOverlayDefaultGaps();
+                enforcePartLimits();
+                renderDrawerModule();
+                sync();
+              }
+
+              function setDrawerOverlayHoriz(oh) {
+                state.drawer_mod.overlay_horiz = oh;
+                applyDrawerOverlayDefaultGaps();
+                enforcePartLimits();
                 renderDrawerModule();
                 sync();
               }
 
               function setDrawerField(field, val, rerender = false) {
                 state.drawer_mod[field] = val;
+                enforcePartLimits();
                 if (rerender) {
                   renderDrawerModule();
                 } else {
@@ -2919,6 +3506,79 @@ module YoProstirTools
                 sync();
               }
 
+              function setSectionDrawerField(field, val, rerender = false) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                scfg[field] = val;
+                enforcePartLimits();
+                if (rerender) {
+                  renderDrawerModule();
+                } else {
+                  refreshDrawerSummaryBox();
+                }
+                renderShelfZone();
+                sync();
+              }
+
+              function setSectionDrawerTopPreset(val) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                scfg.z_top = val;
+                scfg.full_height = false;
+                renderDrawerModule();
+                renderShelfZone();
+                sync();
+              }
+
+              function setSectionDrawerBoxSideH(val, rerender = false) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                const num = parseFloat(val);
+                scfg.box_side_h = (!isNaN(num) && num > 0) ? num : null;
+                if (rerender) {
+                  renderDrawerModule();
+                } else {
+                  refreshDrawerSummaryBox();
+                }
+                sync();
+              }
+
+              function setSectionDrawerOpening(sys) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                scfg.opening_system = sys;
+                if (sys === 'tip_on') {
+                  scfg.gap_between = 3.0;
+                  scfg.gap_top = 3.0;
+                  scfg.gap_bottom = 3.0;
+                } else {
+                  scfg.gap_between = 30.0;
+                  scfg.gap_top = 30.0;
+                  scfg.gap_bottom = 3.0;
+                }
+                renderDrawerModule();
+                sync();
+              }
+
+              function changeSectionDrawerCount(val) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                const n = Math.max(1, Math.min(12, parseInt(val, 10) || 1));
+                scfg.num_drawers = n;
+                if (!scfg.fixed_sizes) scfg.fixed_sizes = [];
+                while (scfg.fixed_sizes.length < n) scfg.fixed_sizes.push(null);
+                scfg.fixed_sizes.length = n;
+                renderDrawerModule();
+                sync();
+              }
+
+              function updateSectionDrawerFixedSize(idx, val) {
+                const scfg = state.drawer_mod.sections[state.active_drawer_sec];
+                if (!scfg.fixed_sizes) scfg.fixed_sizes = [];
+                const num = parseFloat(val);
+                scfg.fixed_sizes[idx] = (!isNaN(num) && num > 0) ? num : null;
+                refreshDrawerSummaryBox();
+                sync();
+              }
+
+              // ---------------------------------------------------------------
+              // ПОЛИЦІ ПО СЕКЦІЯХ (З УРАХУВАННЯМ МОДУЛЯ ШУХЛЯД У КОНКРЕТНІЙ СЕКЦІЇ)
+              // ---------------------------------------------------------------
               function switchShelfZone(zone, el) {
                 state.active_shelf_zone = zone;
                 state.active_shelf_sec = 0;
@@ -2943,9 +3603,12 @@ module YoProstirTools
                 }
                 const chamberH = Math.max(0, (parseFloat(document.getElementById('h').value) || 2100) - 2 * boardT);
                 const dm = state.drawer_mod;
-                if (dm.enabled && dm.section_idx === secIdx) {
-                  const zStart = Math.max(0, parseFloat(dm.z_start) || 0);
-                  const zTop = Math.min(chamberH, parseFloat(dm.z_top) || 800);
+                const scfg = dm.sections[secIdx];
+                if (dm.enabled && scfg && scfg.enabled) {
+                  const isOverlay = (dm.drawer_mount === 'overlay');
+                  const fullH = isOverlay && !!scfg.full_height;
+                  const zStart = fullH ? 0.0 : Math.max(0, parseFloat(scfg.z_start) || 0);
+                  const zTop   = fullH ? chamberH : Math.min(chamberH, parseFloat(scfg.z_top) || 800);
                   return {
                     hasDrawers: true,
                     aboveH: Math.max(0, chamberH - zTop),
@@ -3066,7 +3729,7 @@ module YoProstirTools
                   if (secWidths.length > 1) {
                     html += `<div class="sec-tabs">`;
                     secWidths.forEach((sw, idx) => {
-                      const hasDr = (zone === 'main' && state.drawer_mod.enabled && state.drawer_mod.section_idx === idx);
+                      const hasDr = (zone === 'main' && state.drawer_mod.enabled && state.drawer_mod.sections[idx] && state.drawer_mod.sections[idx].enabled);
                       const cnt = cfg.sections[idx].num_items + (hasDr ? (cfg.sections[idx].below_num_items || 0) : 0);
                       const drMark = hasDr ? ' + шухл.' : '';
                       html += `<div class="sec-tab ${idx === secIdx ? 'active' : ''}" onclick="switchShelfSec(${idx})">Секція ${idx + 1} (${sw} мм • ${cnt} шт${drMark})</div>`;
@@ -3182,7 +3845,7 @@ module YoProstirTools
                     </div>
                   `;
 
-                  if (['inset_sides', 'inset_left', 'inset_right'].includes(cfg.mount)) {
+                  if (cfg.mount === 'inset_sides') {
                     html += `
                       <div class="row">
                         <label>Накладання по висоті (дно / кришка)</label>
@@ -3196,13 +3859,6 @@ module YoProstirTools
                   }
 
                   html += `
-                    <div class="row">
-                      <label>Напрямок поділу</label>
-                      <div class="seg">
-                        <button class="${cfg.direction === 'Width' ? 'active' : ''}" onclick="setFacadeField('direction', 'Width', true)">По ширині (двері)</button>
-                        <button class="${cfg.direction === 'Height' ? 'active' : ''}" onclick="setFacadeField('direction', 'Height', true)">По висоті (шухляди)</button>
-                      </div>
-                    </div>
                     <div class="row">
                       <label>Товщина / Кількість (шт.)</label>
                       <div style="display:flex; gap:6px;">
@@ -3286,6 +3942,7 @@ module YoProstirTools
 
               function applyDefaultFacadeGaps(cfg) {
                 const m = cfg.mount || 'overlay';
+                if (m !== 'inset_sides') cfg.overlay_horiz = 'both';
                 const oh = cfg.overlay_horiz || 'both';
                 if (m === 'overlay') {
                   cfg.gap_left = 1.5;
@@ -3357,7 +4014,7 @@ module YoProstirTools
                 setDot('tab_entresol', state.entresol_on);
                 setDot('tab_dividers', state.div_main > 0 || (state.entresol_on && state.div_entresol > 0));
                 setDot('tab_sides', state.side_left !== 'none' || state.side_right !== 'none');
-                setDot('tab_drawers', state.drawer_mod.enabled);
+                setDot('tab_drawers', drawerModHasAnyActiveSectionJS());
                 setDot('tab_shelves', state.shelves_main.enabled || (state.entresol_on && state.shelves_ent.enabled));
                 setDot('tab_facades', state.facades_main.enabled || (state.entresol_on && state.facades_ent.enabled));
               }
@@ -3372,11 +4029,7 @@ module YoProstirTools
                 const eh = state.entresol_on ? (parseFloat(document.getElementById('entresol_h').value) || 0) : 0;
                 const cw = getCarcassWidthJS();
 
-                const fm = state.facades_main;
-                const fe = state.entresol_on ? state.facades_ent : null;
-                let frontSetback = 0;
-                if (fm && fm.enabled && fm.mount === 'overlay') frontSetback = Math.max(frontSetback, (parseFloat(fm.thickness) || 18) + 2.5);
-                if (fe && fe.enabled && fe.mount === 'overlay') frontSetback = Math.max(frontSetback, (parseFloat(fe.thickness) || 18) + 2.5);
+                const frontSetback = getCarcassY0JS();
 
                 const bmode = state.back_main.mode;
                 const backSetback = (bmode === 'hdf_overlay') ? hdf : (bmode === 'dsp_overlay' ? t : 0);
