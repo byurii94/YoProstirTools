@@ -6,6 +6,7 @@
     "yoprostir_tools/main.rb",
     "yoprostir_tools/helpers.rb",
     "yoprostir_tools/updater.rb",
+    "yoprostir_tools/tools_registry.rb",
     "yoprostir_tools/tools/01_facades.rb",
     "yoprostir_tools/tools/02_shelves.rb",
     "yoprostir_tools/tools/03_3d_furn_distrib.rb",
