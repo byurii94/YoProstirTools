@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- ШАПКА -->
+    <div class="top-header">
+      <div class="name-group">
+        <label for="name">Префікс модуля:</label>
+        <input type="text" id="name" value="001Шафа/" placeholder="Напр. 001Шафа/" oninput="sync()">
+      </div>
+      <div class="info-bar" id="total_info">Габарит: 1000 × 2100 × 600 мм</div>
+    </div>
+
+    <!-- ПАНЕЛЬ НАВІГАЦІЇ (6 ВКЛАДОК) -->
+    <div class="nav-tabs" id="nav_tabs">
+      <div class="nav-tab active" id="tab_dims" data-tab="dims" onclick="switchMainTab('dims', this)">
+        <span class="tab-dot"></span><span>Параметри виробу</span>
+      </div>
+      <div class="nav-tab" id="tab_carcass" data-tab="carcass" onclick="switchMainTab('carcass', this)">
+        <span class="tab-dot"></span><span>Конструкція</span>
+      </div>
+      <div class="nav-tab" id="tab_dividers" data-tab="dividers" onclick="switchMainTab('dividers', this)">
+        <span class="tab-dot"></span><span>Вн. стійки</span>
+      </div>
+      <div class="nav-tab" id="tab_drawers" data-tab="drawers" onclick="switchMainTab('drawers', this)">
+        <span class="tab-dot"></span><span>Шухляди</span>
+      </div>
+      <div class="nav-tab" id="tab_shelves" data-tab="shelves" onclick="switchMainTab('shelves', this)">
+        <span class="tab-dot"></span><span>Полиці</span>
+      </div>
+      <div class="nav-tab" id="tab_facades" data-tab="facades" onclick="switchMainTab('facades', this)">
+        <span class="tab-dot"></span><span>Фасади</span>
+      </div>
+    </div>
+
+    <!-- РОБОЧА ОБЛАСТЬ -->
+    <div class="workspace">
+
+      <!-- 1. ВКЛАДКА: ПАРАМЕТРИ ВИРОБУ (ГАБАРИТИ + АНТРЕСОЛЬ + ЦОКОЛЬ + ПАНЕЛЬ / ДОБІР) -->
+      <div class="tab-pane active" id="pane_dims">
+        <div class="pane-title">Габарити, матеріал, антресоль, цоколь та бокові панелі (макс. деталь 2760 мм)</div>
+
+        <!-- Розділ 1 (БІЛИЙ): Габарити -->
+        <div class="zebra-band zebra-white" style="padding-top: 2px;">
+          <div class="row">
+            <label>Ширина (загальна)</label>
+            <input type="number" id="w" value="1000" max="2760" step="1" oninput="onDimChange()">
+          </div>
+          <div class="presets">
+            <button class="preset-btn" onclick="setVal('w', 450)">450</button>
+            <button class="preset-btn" onclick="setVal('w', 600)">600</button>
+            <button class="preset-btn" onclick="setVal('w', 900)">900</button>
+            <button class="preset-btn" onclick="setVal('w', 1200)">1200</button>
+          </div>
+
+          <div class="row">
+            <label>Висота (загальна)</label>
+            <input type="number" id="h" value="820" max="2760" step="1" oninput="onDimChange()">
+          </div>
+          <div class="presets">
+            <button class="preset-btn" onclick="setVal('h', 820)">820</button>
+            <button class="preset-btn" onclick="setVal('h', 865)">865</button>
+            <button class="preset-btn" onclick="setVal('h', 890)">890</button>
+          </div>
+
+          <div class="row">
+            <label>Глибина (загальна)</label>
+            <input type="number" id="d" value="600" max="2760" step="1" oninput="onDimChange()">
+          </div>
+          <div class="presets" style="margin-bottom: 0;">
+            <button class="preset-btn" onclick="setVal('d', 350)">350</button>
+            <button class="preset-btn" onclick="setVal('d', 540)">540</button>
+            <button class="preset-btn" onclick="setVal('d', 600)">600</button>
+          </div>
+        </div>
+
+        <!-- Розділ 2 (СІРИЙ): Товщина ДСП / ЛХДФ -->
+        <div class="zebra-band zebra-gray">
+          <div class="row">
+            <label>Товщина    ДСП / ЛХДФ</label>
+            <div style="display:flex; gap:6px;">
+              <input type="number" id="thickness" value="18" step="0.5" style="width:62px;" oninput="onDimChange()">
+              <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="onDimChange()">
+            </div>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <label class="chk">
+              <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
+              <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <label class="chk">
+              <input type="checkbox" id="gava_grooves_on" checked onchange="sync()">
+              <span>Gava пази / чверті для ЛХДФ</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Розділ 3 (БІЛИЙ): Антресоль -->
+        <div class="zebra-band zebra-white" data-highlight="entresol">
+          <div class="row">
+            <label class="main-toggle-lbl">Антресоль</label>
+            <div class="seg">
+              <button class="active" onclick="setToggle('entresol_on', false, 'entresol_box', this)">Без антресолі</button>
+              <button onclick="setToggle('entresol_on', true, 'entresol_box', this)">З антресоллю</button>
+            </div>
+          </div>
+
+          <div id="entresol_box" class="sub-panel hidden">
+            <div class="row">
+              <label>Висота антресолі (мм)</label>
+              <input type="number" id="entresol_h" value="500" max="2760" step="1" oninput="onDimChange()">
+            </div>
+            <div class="presets">
+            </div>
+
+            <div class="row">
+              <label>Глибина антресолі (мм)</label>
+              <input type="number" id="entresol_d" min="50" max="2760" step="1" placeholder="Авто" oninput="onEntresolDepthChange()">
+            </div>
+            <div class="presets">
+              <button class="preset-btn" onclick="setEntresolDepth('')">Авто (Г)</button>
+            </div>
+
+            <div class="row">
+              <label>Вирівнювання антресолі по глибині</label>
+              <div class="seg" id="seg_entresol_align">
+                <button class="active" data-val="front" onclick="setEntresolAlign('front', this)">Передня лінія</button>
+                <button data-val="back" onclick="setEntresolAlign('back', this)">Задня лінія</button>
+              </div>
+            </div>
+
+            <div class="row" style="margin-top:6px;">
+              <label class="chk">
+                <input type="checkbox" id="copy_main_to_ent_chk" onchange="toggleCopyMainToEnt(this.checked)">
+                <span>Скопіювати конструктив з основної шафи (дно, кришку, задню стінку)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Розділ 4 (СІРИЙ): Цоколь -->
+        <div class="zebra-band zebra-gray" data-highlight="plinth">
+          <div class="row">
+            <label class="main-toggle-lbl">Цоколь</label>
+            <div class="seg">
+              <button class="active" onclick="setToggle('plinth_on', false, 'plinth_box', this)">Без цоколя</button>
+              <button onclick="setToggle('plinth_on', true, 'plinth_box', this)">З цоколем</button>
+            </div>
+          </div>
+          <div id="plinth_box" class="sub-panel hidden">
+            <div class="row">
+              <label>Конструктив цоколя</label>
+              <div class="seg">
+                <button class="active" onclick="setSeg('plinth_mode', 'under', this)">Шафа на цоколі</button>
+                <button onclick="setSeg('plinth_mode', 'between', this)">Стійки до підлоги</button>
+              </div>
+            </div>
+            <div class="row">
+              <label>Висота цоколя (мм)</label>
+              <input type="number" id="plinth_h" value="100" min="0" step="1" style="width:72px;" title="Висота цоколя" oninput="onDimChange()">
+            </div>
+            <div class="hint-edge-top">Сторони цоколя та заглиблення від краю (мм):</div>
+            <input type="checkbox" id="plinth_front_on" class="hidden" checked onchange="togglePlinthSide('front', this.checked)">
+            <input type="checkbox" id="plinth_back_on" class="hidden" onchange="togglePlinthSide('back', this.checked)">
+            <input type="checkbox" id="plinth_left_on" class="hidden" onchange="togglePlinthSide('left', this.checked)">
+            <input type="checkbox" id="plinth_right_on" class="hidden" onchange="togglePlinthSide('right', this.checked)">
+            <div class="dr-edge-box">
+              <div class="dr-edge-top" data-highlight="plinth_back">
+                <button type="button" id="plinth_btn_back" class="dr-edge-toggle" onclick="togglePlinthSideBtn('back')">Ззаду</button>
+                <div class="dr-edge-step" id="plinth_step_back">
+                  <button type="button" disabled onclick="stepPlinthRecess('back', -0.5)" title="−0.5 мм">−</button>
+                  <input type="number" id="plinth_back_recess" value="0" min="0" step="0.5" disabled oninput="sync()">
+                  <button type="button" disabled onclick="stepPlinthRecess('back', 0.5)" title="+0.5 мм">+</button>
+                </div>
+              </div>
+              <div class="dr-edge-left" data-highlight="plinth_left">
+                <button type="button" id="plinth_btn_left" class="dr-edge-toggle" onclick="togglePlinthSideBtn('left')">Зліва</button>
+                <div class="dr-edge-step" id="plinth_step_left">
+                  <button type="button" disabled onclick="stepPlinthRecess('left', -0.5)" title="−0.5 мм">−</button>
+                  <input type="number" id="plinth_left_recess" value="0" min="0" step="0.5" disabled oninput="sync()">
+                  <button type="button" disabled onclick="stepPlinthRecess('left', 0.5)" title="+0.5 мм">+</button>
+                </div>
+              </div>
+              <div class="dr-edge-center">
+                <b>Цоколь</b>
+                <span class="edge-sub-note">вид зверху</span>
+              </div>
+              <div class="dr-edge-right" data-highlight="plinth_right">
+                <button type="button" id="plinth_btn_right" class="dr-edge-toggle" onclick="togglePlinthSideBtn('right')">Справа</button>
+                <div class="dr-edge-step" id="plinth_step_right">
+                  <button type="button" disabled onclick="stepPlinthRecess('right', -0.5)" title="−0.5 мм">−</button>
+                  <input type="number" id="plinth_right_recess" value="0" min="0" step="0.5" disabled oninput="sync()">
+                  <button type="button" disabled onclick="stepPlinthRecess('right', 0.5)" title="+0.5 мм">+</button>
+                </div>
+              </div>
+              <div class="dr-edge-bottom" data-highlight="plinth_front">
+                <button type="button" id="plinth_btn_front" class="dr-edge-toggle is-on" onclick="togglePlinthSideBtn('front')">Спереду</button>
+                <div class="dr-edge-step" id="plinth_step_front">
+                  <button type="button" onclick="stepPlinthRecess('front', -0.5)" title="−0.5 мм">−</button>
+                  <input type="number" id="plinth_front_recess" value="2" min="0" step="0.5" oninput="sync()">
+                  <button type="button" onclick="stepPlinthRecess('front', 0.5)" title="+0.5 мм">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Розділ 5 (БІЛИЙ): ДЕКОРАТИВНА ПАНЕЛЬ/ФАЛЬШ ДОБОР -->
+        <div class="zebra-band zebra-white">
+          <div class="row" style="margin-bottom:4px;">
+            <label class="main-toggle-lbl">Декоративна панель/добор</label>
+          </div>
+
+          <!-- ліва сторона -->
+          <div data-highlight="panel_left">
+            <div class="row">
+              <label class="sub-title" style="margin:0;">Ліва сторона</label>
+              <div class="seg" id="seg_side_left_on">
+                <button class="active" data-val="0" onclick="setSidePanelOn('left', false, this)">Без</button>
+                <button data-val="1" onclick="setSidePanelOn('left', true, this)">Панель / добор</button>
+              </div>
+            </div>
+
+            <div id="side_left_opts" class="sub-panel hidden">
+              <div class="row">
+                <label>Ширина вглиб зліва (мм, пусто = Авто / Г)</label>
+                <input type="number" id="side_left_w" min="10" max="2760" step="1" placeholder="Авто" oninput="sync()">
+              </div>
+              <div class="presets">
+                <button class="preset-btn" onclick="setSidePanelW('left', '')">Авто (Г)</button>
+                <button class="preset-btn" onclick="setSidePanelW('left', 100)">100</button>
+                <button class="preset-btn" onclick="setSidePanelW('left', 600)">600</button>
+              </div>
+              <div class="row">
+                <label class="chk">
+                  <input type="checkbox" id="side_left_l_shape" onchange="toggleSideLShape('left', this.checked)">
+                  <span>Г-образний добор (фальш-планка врівень з фасадами)</span>
+                </label>
+              </div>
+              <div class="row hidden" id="side_left_strip_row">
+                <label>Ширина фальш-планки зліва (мм)</label>
+                <input type="number" id="side_left_strip_w" value="70" min="10" max="500" step="1" oninput="onSideStripWidthChange()">
+              </div>
+              <div class="row side-base-row hidden" id="side_left_base_row">
+                <label>Нижня прив'язка лівої панелі</label>
+                <div class="seg">
+                  <button class="active" data-val="floor" onclick="setSidePanelBase('left', 'floor', this)">До підлоги</button>
+                  <button data-val="plinth" onclick="setSidePanelBase('left', 'plinth', this)">До цоколя</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- права сторона -->
+          <div data-highlight="panel_right">
+            <div class="row">
+              <label class="sub-title" style="margin:0;">Права сторона</label>
+              <div class="seg" id="seg_side_right_on">
+                <button class="active" data-val="0" onclick="setSidePanelOn('right', false, this)">Без</button>
+                <button data-val="1" onclick="setSidePanelOn('right', true, this)">Панель / добор</button>
+              </div>
+            </div>
+
+            <div id="side_right_opts" class="sub-panel hidden">
+              <div class="row">
+                <label>Ширина вглиб справа (мм, пусто = Авто / Г)</label>
+                <input type="number" id="side_right_w" min="10" max="2760" step="1" placeholder="Авто" oninput="sync()">
+              </div>
+              <div class="presets">
+                <button class="preset-btn" onclick="setSidePanelW('right', '')">Авто (Г)</button>
+                <button class="preset-btn" onclick="setSidePanelW('right', 100)">100</button>
+                <button class="preset-btn" onclick="setSidePanelW('right', 600)">600</button>
+              </div>
+              <div class="row">
+                <label class="chk">
+                  <input type="checkbox" id="side_right_l_shape" onchange="toggleSideLShape('right', this.checked)">
+                  <span>Г-образний добор (фальш-планка врівень з фасадами)</span>
+                </label>
+              </div>
+              <div class="row hidden" id="side_right_strip_row">
+                <label>Ширина фальш-планки справа (мм)</label>
+                <input type="number" id="side_right_strip_w" value="70" min="10" max="500" step="1" oninput="onSideStripWidthChange()">
+              </div>
+              <div class="row side-base-row hidden" id="side_right_base_row">
+                <label>Нижня прив'язка правої панелі</label>
+                <div class="seg">
+                  <button class="active" data-val="floor" onclick="setSidePanelBase('right', 'floor', this)">До підлоги</button>
+                  <button data-val="plinth" onclick="setSidePanelBase('right', 'plinth', this)">До цоколя</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="side_limit_warn" class="warn-bar hidden">
+            Загальна висота перевищує 2760 мм — суцільна панель / добір недоступні (ліміт довжини деталі ДСП).
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. ВКЛАДКА: КОНСТРУКЦІЯ (ДНО, КРИШКА, ЗАДНЯ СТІНКА) -->
+      <div class="tab-pane" id="pane_carcass">
+        <div class="pane-title">Конструктив корпусу (дно, кришка, задня стінка)</div>
+
+        <div class="zone-tabs hidden" id="carcass_zone_tabs">
+          <div class="zone-tab active" data-zone="main" onclick="switchCarcassZone('main', this)">Основна шафа</div>
+          <div class="zone-tab" data-zone="ent" onclick="switchCarcassZone('ent', this)">Антресоль</div>
+        </div>
+
+        <div id="carcass_zone_container"></div>
+      </div>
+
+      <!-- 3. ВКЛАДКА: ВНУТРІШНІ СТІЙКИ -->
+      <div class="tab-pane" id="pane_dividers">
+        <div class="pane-title">Внутрішні вертикальні перегородки та ширина секцій</div>
+
+        <div class="zone-tabs hidden" id="divider_zone_tabs">
+          <div class="zone-tab active" data-zone="main" onclick="switchDividerZone('main', this)">Основна шафа</div>
+          <div class="zone-tab" data-zone="ent" onclick="switchDividerZone('ent', this)">Антресоль</div>
+        </div>
+
+        <div id="div_main_block" class="zebra-band zebra-white zebra-band-tight" data-highlight="dividers_main">
+          <div class="row">
+            <label class="main-toggle-lbl">Внутрішні стійки (основна шафа) <span id="div_main_sec_lbl" class="sec-count-lbl">(1 секц.)</span></label>
+            <div class="dr-stepper">
+              <button type="button" id="div_main_dec" disabled onclick="stepDividerCount('div_main', -1)" title="Зменшити">−</button>
+              <span class="dr-stepper-val" id="div_main_val">0</span>
+              <button type="button" onclick="stepDividerCount('div_main', 1)" title="Додати стійку">+</button>
+            </div>
+          </div>
+          <div id="div_main_secs_container"></div>
+        </div>
+
+        <div id="div_ent_block" class="zebra-band zebra-white zebra-band-tight hidden" data-highlight="dividers_ent">
+          <div class="row">
+            <label class="main-toggle-lbl">Внутрішні стійки (антресоль) <span id="div_entresol_sec_lbl" class="sec-count-lbl">(1 секц.)</span></label>
+            <div class="dr-stepper">
+              <button type="button" id="div_entresol_dec" disabled onclick="stepDividerCount('div_entresol', -1)" title="Зменшити">−</button>
+              <span class="dr-stepper-val" id="div_entresol_val">0</span>
+              <button type="button" onclick="stepDividerCount('div_entresol', 1)" title="Додати стійку">+</button>
+            </div>
+          </div>
+          <div id="div_ent_secs_container"></div>
+        </div>
+
+        <div class="zebra-band zebra-gray hidden" id="div_recess_row" data-highlight="dividers_main">
+          <div class="row">
+            <label>Заглиблення стійки від дна/кришки (мм)</label>
+            <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. ВКЛАДКА: ШУХЛЯДИ -->
+      <div class="tab-pane" id="pane_drawers">
+        <div class="pane-title">Шухляди по секціях (зовнішні та за фасадами)</div>
+        <div id="drawer_mod_container"></div>
+      </div>
+
+      <!-- 5. ВКЛАДКА: ПОЛИЦІ -->
+      <div class="tab-pane" id="pane_shelves">
+        <div class="pane-title">Вкладні полиці по зонах та секціях</div>
+        <div class="zone-tabs hidden" id="shelf_zone_tabs">
+          <div class="zone-tab active" data-zone="main" onclick="switchShelfZone('main', this)">Основна шафа</div>
+          <div class="zone-tab" data-zone="ent" onclick="switchShelfZone('ent', this)">Антресоль</div>
+        </div>
+        <div id="shelf_zone_container"></div>
+      </div>
+
+      <!-- 6. ВКЛАДКА: ФАСАДИ -->
+      <div class="tab-pane" id="pane_facades">
+        <div class="pane-title">Фасади корпусу та антресолі</div>
+        <div class="zone-tabs hidden" id="facade_zone_tabs">
+          <div class="zone-tab active" data-zone="main" onclick="switchFacadeZone('main', this)">Основна шафа</div>
+          <div class="zone-tab" data-zone="ent" onclick="switchFacadeZone('ent', this)">Антресоль</div>
+        </div>
+        <div id="facade_zone_container"></div>
+      </div>
+
+    </div>
+
+    <!-- ПОСТІЙНА СМУЖКА-ПІДСУМОК ДЛЯ ШУХЛЯД -->
+    <div id="drawer_sticky_bar" class="dr-sticky-bar hidden"></div>
+
+    <!-- НИЖНЯ ПАНЕЛЬ ДІЙ -->
+    <div class="footer">
+      <button class="btn-sec" onclick="sketchup.rotate_90()" title="Поворот на 90° (Tab)">↻ 90°</button>
+      <button class="btn-sec" onclick="sketchup.reset_pos()" title="Знову прив'язати до курсора (↑ фікс. Z/висота • → X • ← Y • ↓ скинути осі)">⌖ Позиція</button>
+      <button class="btn-primary" onmousedown="event.preventDefault(); createCab();">Створити</button>
+    </div>
+
+  </div>
+
+  <!-- МОДАЛЬНЕ ВІКНО ПОПЕРЕДЖЕННЯ ПРО КОНФЛІКТ ІЗ ЗАДНЬОЮ СТІНКОЮ -->
+  <div id="conflict_modal_backdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-icon">⚠️</span>
+        <span class="modal-title">Конфлікт накладання із задньою стінкою</span>
+      </div>
+      <div class="modal-body" id="conflict_modal_text">
+        Обраний тип накладання фасадів конфліктує з поточними налаштуваннями задньої стінки. Фасади оновлено — після завершення роботи з ними перейдіть у розділ «Конструкція» та скоригуйте стики або кріплення задньої стінки.
+      </div>
+      <div class="modal-footer">
+        <button class="btn-sec" onclick="goToCarcassFromConflict()">Перейти в «Конструкція»</button>
+        <button class="btn-primary" onclick="closeConflictModal()">Зрозуміло, продовжити</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

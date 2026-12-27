@@ -1,0 +1,29 @@
+{
+  "version": "1.2.17",
+  "notes": "У інструменті «Фасади та стінові панелі» 4 відступи від країв (Зверху / Знизу / Зліва / Справа) оформлені у вигляді нашої зеленої інфографіки з кроком −/+ 0.5 мм, пресетами 0 / 1.5 / 3 та підтримкою мінусових значень (виступ за край).",
+  "files": [
+    "yoprostir_tools.rb",
+    "yoprostir_tools/main.rb",
+    "yoprostir_tools/helpers.rb",
+    "yoprostir_tools/updater.rb",
+    "yoprostir_tools/tools_registry.rb",
+    "yoprostir_tools/tools/01_facades.rb",
+    "yoprostir_tools/tools/02_shelves.rb",
+    "yoprostir_tools/tools/03_3d_furn_distrib.rb",
+    "yoprostir_tools/tools/04_step_move.rb",
+    "yoprostir_tools/tools/05_quick_isolate.rb",
+    "yoprostir_tools/tools/06_cabinet_builder_4.rb",
+    "yoprostir_tools/tools/cabinet_builder_ui/index.html",
+    "yoprostir_tools/tools/cabinet_builder_ui/style.css",
+    "yoprostir_tools/tools/cabinet_builder_ui/app.js"
+  ],
+  "binary_files": [
+    "yoprostir_tools/icons/facades.png",
+    "yoprostir_tools/icons/shelves.png",
+    "yoprostir_tools/icons/3d_furn_distrib.png",
+    "yoprostir_tools/icons/step_move.png",
+    "yoprostir_tools/icons/isolate_hide.png",
+    "yoprostir_tools/icons/isolate_show.png",
+    "yoprostir_tools/icons/YPCabinet.png"
+  ]
+}
