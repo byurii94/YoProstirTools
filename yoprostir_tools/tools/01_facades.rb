@@ -725,37 +725,50 @@ module YoProstirTools
               .dr-edge-step {
                 display: inline-flex;
                 align-items: center;
-                border: 1px solid #cbd5e1;
-                border-radius: 5px;
-                overflow: hidden;
-                background: #fff;
+                gap: 4px;
+                border: none;
+                background: transparent;
               }
               .dr-edge-step button {
-                width: 22px;
+                width: 24px;
                 height: 24px;
                 padding: 0;
-                border: none;
+                border: 1px solid #cbd5e1;
+                border-radius: 50%;
                 background: #f8fafc;
-                color: #334155;
+                color: #166534;
                 font-size: 13px;
                 font-weight: 700;
                 line-height: 1;
                 cursor: pointer;
                 flex-shrink: 0;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                transition: background 0.12s, border-color 0.12s, color 0.12s;
               }
-              .dr-edge-step button:hover { background: #dcfce7; color: #166534; }
+              .dr-edge-step button:hover {
+                background: #dcfce7;
+                border-color: #4ade80;
+                color: #166534;
+              }
               .dr-edge-step input {
                 width: 44px !important;
                 height: 24px;
-                padding: 0 2px !important;
-                border: none !important;
-                border-left: 1px solid #e2e8f0 !important;
-                border-right: 1px solid #e2e8f0 !important;
-                border-radius: 0 !important;
+                padding: 0 3px !important;
+                border: 1px solid #cbd5e1 !important;
+                border-radius: 6px !important;
+                background: #f4fbf6;
                 font-size: 11.5px !important;
+                font-weight: 600 !important;
+                color: #0f172a !important;
                 text-align: center !important;
                 box-shadow: none !important;
                 -moz-appearance: textfield;
+              }
+              .dr-edge-step input:focus {
+                border-color: #4ade80 !important;
+                outline: none;
               }
               .dr-edge-step input::-webkit-outer-spin-button,
               .dr-edge-step input::-webkit-inner-spin-button {

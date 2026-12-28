@@ -126,7 +126,20 @@ module YoProstirTools
           border-radius: 5px;
           font-size: 12px;
           color: #111827;
+          background: #f4fbf6;
+        }
+        input[type="number"]:focus,
+        input[type="text"]:focus,
+        select:focus {
+          outline: none;
+          border-color: #16a34a;
           background: #ffffff;
+        }
+        input[type="number"]:disabled,
+        input[type="text"]:disabled,
+        select:disabled {
+          background: #f1f5f9;
+          color: #94a3b8;
         }
         input[type="checkbox"] {
           -webkit-appearance: none;

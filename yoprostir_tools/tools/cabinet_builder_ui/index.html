@@ -16,6 +16,12 @@
       <div class="info-bar" id="total_info">Габарит: 1000 × 2100 × 600 мм</div>
     </div>
 
+    <!-- ПЛАШКА РЕЖИМУ РЕДАГУВАННЯ ІСНУЮЧОЇ ШАФИ -->
+    <div id="edit_mode_banner" class="edit-mode-banner hidden">
+      <span>✎ Редагування: <b id="edit_mode_name"></b></span>
+      <span class="edit-mode-hint">Esc — скасувати</span>
+    </div>
+
     <!-- ПАНЕЛЬ НАВІГАЦІЇ (6 ВКЛАДОК) -->
     <div class="nav-tabs" id="nav_tabs">
       <div class="nav-tab active" id="tab_dims" data-tab="dims" onclick="switchMainTab('dims', this)">
@@ -45,8 +51,36 @@
       <div class="tab-pane active" id="pane_dims">
         <div class="pane-title">Габарити, матеріал, антресоль, цоколь та бокові панелі (макс. деталь 2760 мм)</div>
 
-        <!-- Розділ 1 (БІЛИЙ): Габарити -->
-        <div class="zebra-band zebra-white" style="padding-top: 2px;">
+        <!-- Розділ 1 (СІРИЙ): Опції та інтеграція -->
+        <div class="zebra-band zebra-gray" style="padding-top: 4px;">
+          <div class="row">
+            <label class="chk">
+              <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
+              <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <label class="chk">
+              <input type="checkbox" id="gava_grooves_on" checked onchange="sync()">
+              <span>Gava пази / чверті для ЛХДФ</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <label class="chk">
+              <input type="checkbox" id="gava_auto_recognize_on" onchange="sync()">
+              <span>Оновлювати панелі в Gava автоматично</span>
+            </label>
+          </div>
+          <div class="row hidden" id="copy_mats_by_tag_row" style="margin-top:6px;">
+            <label class="chk">
+              <input type="checkbox" id="copy_mats_by_tag_on" checked onchange="sync()">
+              <span>Копіювати матеріали за тегом (для нових деталей)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Розділ 2 (БІЛИЙ): Габарити та товщина матеріалу -->
+        <div class="zebra-band zebra-white">
           <div class="row">
             <label>Ширина (загальна)</label>
             <input type="number" id="w" value="1000" max="2760" step="1" oninput="onDimChange()">
@@ -72,38 +106,23 @@
             <label>Глибина (загальна)</label>
             <input type="number" id="d" value="600" max="2760" step="1" oninput="onDimChange()">
           </div>
-          <div class="presets" style="margin-bottom: 0;">
+          <div class="presets">
             <button class="preset-btn" onclick="setVal('d', 350)">350</button>
             <button class="preset-btn" onclick="setVal('d', 540)">540</button>
             <button class="preset-btn" onclick="setVal('d', 600)">600</button>
           </div>
-        </div>
 
-        <!-- Розділ 2 (СІРИЙ): Товщина ДСП / ЛХДФ -->
-        <div class="zebra-band zebra-gray">
-          <div class="row">
+          <div class="row" style="margin-top:8px; padding-top:8px; border-top:1px solid #f1f5f9;">
             <label>Товщина    ДСП / ЛХДФ</label>
             <div style="display:flex; gap:6px;">
               <input type="number" id="thickness" value="18" step="0.5" style="width:62px;" oninput="onDimChange()">
               <input type="number" id="hdf_thick" value="3" step="0.5" style="width:52px;" oninput="onDimChange()">
             </div>
           </div>
-          <div class="row" style="margin-top:6px;">
-            <label class="chk">
-              <input type="checkbox" id="inset_step_on" checked onchange="onDimChange()">
-              <span>Неповне крайкування: уступ вкладних деталей (1 мм)</span>
-            </label>
-          </div>
-          <div class="row" style="margin-top:6px;">
-            <label class="chk">
-              <input type="checkbox" id="gava_grooves_on" checked onchange="sync()">
-              <span>Gava пази / чверті для ЛХДФ</span>
-            </label>
-          </div>
         </div>
 
-        <!-- Розділ 3 (БІЛИЙ): Антресоль -->
-        <div class="zebra-band zebra-white" data-highlight="entresol">
+        <!-- Розділ 3 (СІРИЙ): Антресоль -->
+        <div class="zebra-band zebra-gray" data-highlight="entresol">
           <div class="row">
             <label class="main-toggle-lbl">Антресоль</label>
             <div class="seg">
@@ -145,8 +164,8 @@
           </div>
         </div>
 
-        <!-- Розділ 4 (СІРИЙ): Цоколь -->
-        <div class="zebra-band zebra-gray" data-highlight="plinth">
+        <!-- Розділ 4 (БІЛИЙ): Цоколь -->
+        <div class="zebra-band zebra-white" data-highlight="plinth">
           <div class="row">
             <label class="main-toggle-lbl">Цоколь</label>
             <div class="seg">
@@ -212,8 +231,8 @@
           </div>
         </div>
 
-        <!-- Розділ 5 (БІЛИЙ): ДЕКОРАТИВНА ПАНЕЛЬ/ФАЛЬШ ДОБОР -->
-        <div class="zebra-band zebra-white">
+        <!-- Розділ 5 (СІРИЙ): ДЕКОРАТИВНА ПАНЕЛЬ/ФАЛЬШ ДОБОР -->
+        <div class="zebra-band zebra-gray">
           <div class="row" style="margin-bottom:4px;">
             <label class="main-toggle-lbl">Декоративна панель/добор</label>
           </div>
@@ -352,7 +371,11 @@
         <div class="zebra-band zebra-gray hidden" id="div_recess_row" data-highlight="dividers_main">
           <div class="row">
             <label>Заглиблення стійки від дна/кришки (мм)</label>
-            <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
+            <div class="dr-edge-step">
+              <button type="button" onclick="stepNumEl(this, -0.5, null, null)" title="−0.5 мм">−</button>
+              <input type="number" id="div_recess" value="1" step="0.5" oninput="sync()">
+              <button type="button" onclick="stepNumEl(this, 0.5, null, null)" title="+0.5 мм">+</button>
+            </div>
           </div>
         </div>
       </div>
@@ -392,7 +415,7 @@
     <div class="footer">
       <button class="btn-sec" onclick="sketchup.rotate_90()" title="Поворот на 90° (Tab)">↻ 90°</button>
       <button class="btn-sec" onclick="sketchup.reset_pos()" title="Знову прив'язати до курсора (↑ фікс. Z/висота • → X • ← Y • ↓ скинути осі)">⌖ Позиція</button>
-      <button class="btn-primary" onmousedown="event.preventDefault(); createCab();">Створити</button>
+      <button class="btn-primary" id="btn_submit_cab" onmousedown="event.preventDefault(); createCab();">Створити</button>
     </div>
 
   </div>

@@ -273,8 +273,14 @@ module YoProstirTools
       def current_direction
         if @locked_axis
           v = axis_vector(@locked_axis)
-          raw = @ip_curr&.valid? ? (@ip_curr.position - @start_pt) : @snapped_vec
-          sign = (raw % v) < 0 ? -1.0 : 1.0
+          proj = if @snapped_vec.length > 1e-6
+                   @snapped_vec % v
+                 elsif @ip_curr&.valid?
+                   (@ip_curr.position - @start_pt) % v
+                 else
+                   1.0
+                 end
+          sign = proj < 0 ? -1.0 : 1.0
           return Geom::Vector3d.new(v.x * sign, v.y * sign, v.z * sign)
         end
 
@@ -358,6 +364,7 @@ module YoProstirTools
         @dragging = false
         @copy_mode = false
         @start_pt = nil
+        @locked_axis = nil
         @snapped_vec = Geom::Vector3d.new(0, 0, 0)
         Sketchup.vcb_value = "#{vec ? format_mm(vec.length.to_mm) : 0} мм"
         update_status
@@ -373,7 +380,7 @@ module YoProstirTools
           cp.name = ent.name if ent.name && !ent.name.empty?
           cp
         elsif ent.is_a?(Sketchup::ComponentInstance)
-          inst = ent.parent.entities.add_instance(ent.definition, ent.transformation * tr)
+          inst = ent.parent.entities.add_instance(ent.definition, tr * ent.transformation)
           inst.material = ent.material if ent.material
           inst.layer = ent.layer if ent.layer
           inst.name = ent.name if ent.name && !ent.name.empty?

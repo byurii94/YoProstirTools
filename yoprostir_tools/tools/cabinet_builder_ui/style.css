@@ -12,6 +12,26 @@ html, body { height: 100%; margin: 0; padding: 0; background: #f3f4f6; color: #1
 .name-group input[type="text"] { width: 100%; max-width: 240px; text-align: left; font-weight: 600; }
 .info-bar { font-size: 11.5px; color: #4b5563; font-weight: 500; text-align: right; white-space: nowrap; }
 
+.edit-mode-banner {
+  background: #dcfce7;
+  border: 1px solid #4ade80;
+  color: #166534;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.edit-mode-hint {
+  font-size: 11px;
+  color: #15803d;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
 .nav-tabs {
   display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; flex-shrink: 0;
 }
@@ -59,7 +79,7 @@ html, body { height: 100%; margin: 0; padding: 0; background: #f3f4f6; color: #1
   background: #ffffff;
 }
 .zebra-gray {
-  background: #f1f5f9;
+  background: #f8fafc;
 }
 .zebra-gray .sub-panel,
 .zebra-gray .joint-split-box,
@@ -73,12 +93,12 @@ html, body { height: 100%; margin: 0; padding: 0; background: #f3f4f6; color: #1
 label { color: #2c353f; font-weight: 500; flex: 1; }
 input[type="text"], input[type="number"], select {
   width: 115px; padding: 4px 8px; border: 1px solid #d1d5db; border-radius: 5px;
-  font-size: 12px; text-align: right; background: #fff;
+  font-size: 12px; text-align: right; background: #f4fbf6;
 }
 input[type="text"] { text-align: left; }
 select { text-align: left; }
-input:focus, select:focus { outline: none; border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.15); }
-input:disabled { background: #f1f5f9; color: #94a3b8; }
+input:focus, select:focus { outline: none; border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.15); background: #ffffff; }
+input:disabled, select:disabled { background: #f1f5f9; color: #94a3b8; }
 
 .presets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -4px; margin-bottom: 8px; justify-content: flex-end; }
 .preset-btn {
@@ -539,38 +559,56 @@ input[type="checkbox"]:disabled {
 .dr-edge-step {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  overflow: hidden;
-  background: #fff;
+  gap: 4px;
+  border: none;
+  background: transparent;
 }
 .dr-edge-step button {
-  width: 20px;
+  width: 22px;
   height: 22px;
   padding: 0;
-  border: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
   background: #f8fafc;
-  color: #334155;
+  color: #166534;
   font-size: 13px;
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.dr-edge-step button:hover { background: #e2e8f0; }
-.dr-edge-step button:disabled { color: #cbd5e1; background: #f8fafc; cursor: not-allowed; }
+.dr-edge-step button:hover {
+  background: #dcfce7;
+  border-color: #4ade80;
+  color: #166534;
+}
+.dr-edge-step button:disabled {
+  color: #cbd5e1;
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  cursor: not-allowed;
+}
 .dr-edge-step input {
-  width: 40px !important;
-  height: 22px;
-  padding: 0 2px !important;
-  border: none !important;
-  border-left: 1px solid #e2e8f0 !important;
-  border-right: 1px solid #e2e8f0 !important;
-  border-radius: 0 !important;
+  width: 42px !important;
+  height: 24px;
+  padding: 0 3px !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  background: #f4fbf6;
   font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #0f172a !important;
   text-align: center !important;
   box-shadow: none !important;
   -moz-appearance: textfield;
+}
+.dr-edge-step input:focus {
+  border-color: #4ade80 !important;
+  outline: none;
 }
 .dr-edge-step input::-webkit-outer-spin-button,
 .dr-edge-step input::-webkit-inner-spin-button {
@@ -580,6 +618,7 @@ input[type="checkbox"]:disabled {
 .dr-edge-step input:disabled {
   background: #f1f5f9;
   color: #94a3b8;
+  border-color: #e2e8f0 !important;
 }
 
 /* Вертикальний контрол накладання на стійку: Л [+] 7.5 [−] / 3 / П [+] 7.5 [−] */
@@ -588,7 +627,7 @@ input[type="checkbox"]:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 0;
+  padding: 6px 0;
   border-bottom: 1px dashed #e2e8f0;
 }
 .div-ov-row:last-of-type {
@@ -613,40 +652,49 @@ input[type="checkbox"]:disabled {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  overflow: hidden;
-  background: #fff;
+  gap: 3px;
+  border: none;
+  background: transparent;
 }
 .div-ov-stack button {
-  width: 48px;
-  height: 17px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
   background: #f8fafc;
   color: #166534;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 .div-ov-stack button:hover {
   background: #dcfce7;
+  border-color: #4ade80;
+  color: #166534;
 }
 .div-ov-stack input {
   width: 48px !important;
-  height: 22px;
-  padding: 0 2px !important;
-  border: none !important;
-  border-top: 1px solid #e2e8f0 !important;
-  border-bottom: 1px solid #e2e8f0 !important;
-  border-radius: 0 !important;
+  height: 24px;
+  padding: 0 3px !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  background: #f4fbf6;
   font-size: 12px !important;
   font-weight: 600 !important;
   color: #0f172a !important;
   text-align: center !important;
   box-shadow: none !important;
   -moz-appearance: textfield;
+}
+.div-ov-stack input:focus {
+  border-color: #4ade80 !important;
+  outline: none;
 }
 .div-ov-stack input::-webkit-outer-spin-button,
 .div-ov-stack input::-webkit-inner-spin-button {
@@ -736,38 +784,55 @@ input[type="checkbox"]:disabled {
   );
 }
 
-/* Степер кількості шухляд */
+/* Степер кількості шухляд та стійок */
 .dr-stepper {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #fff;
+  gap: 5px;
+  border: none;
+  background: transparent;
 }
 .dr-stepper button {
-  width: 28px;
+  width: 26px;
   height: 26px;
-  border: none;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
   background: #f8fafc;
-  color: #1e293b;
+  color: #166534;
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.dr-stepper button:hover { background: #e2e8f0; }
-.dr-stepper button:disabled { color: #cbd5e1; cursor: not-allowed; background: #f8fafc; }
+.dr-stepper button:hover {
+  background: #dcfce7;
+  border-color: #4ade80;
+  color: #166534;
+}
+.dr-stepper button:disabled {
+  color: #cbd5e1;
+  border-color: #e2e8f0;
+  cursor: not-allowed;
+  background: #f8fafc;
+}
 .dr-stepper-val {
-  min-width: 30px;
+  min-width: 34px;
+  height: 26px;
   text-align: center;
   font-weight: 700;
   font-size: 13px;
   color: #0f172a;
-  border-left: 1px solid #e2e8f0;
-  border-right: 1px solid #e2e8f0;
-  padding: 0 6px;
-  line-height: 26px;
+  background: #f4fbf6;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0 7px;
+  line-height: 24px;
+  box-sizing: border-box;
 }
 
 /* Компактна сітка 3 зазорів в 1 рядок */

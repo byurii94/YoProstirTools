@@ -12,6 +12,27 @@ function parseNum(val, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// Універсальний степер для будь-якого <input type="number"> всередині .dr-edge-step
+function stepNumEl(btn, delta, minVal, maxVal) {
+  const wrap = btn && btn.parentElement;
+  const inp = wrap ? wrap.querySelector('input[type="number"]') : null;
+  if (!inp || inp.disabled) return;
+  const cur = parseNum(inp.value, 0);
+  let next = Math.round((cur + delta) * 100) / 100;
+  if (minVal !== null && minVal !== undefined && next < minVal) next = minVal;
+  if (maxVal !== null && maxVal !== undefined && next > maxVal) next = maxVal;
+  inp.value = next;
+  inp.dispatchEvent(new Event(inp.getAttribute('onchange') ? 'change' : 'input', { bubbles: true }));
+}
+
+function stepWrapHtml(inputHtml, step = 0.5, minVal = 0, maxVal = null, disabled = false) {
+  const minArg = (minVal === null || minVal === undefined) ? 'null' : String(minVal);
+  const maxArg = (maxVal === null || maxVal === undefined) ? 'null' : String(maxVal);
+  const dis = disabled ? ' disabled' : '';
+  const unit = step === 1 ? ' шт' : ' мм';
+  return `<div class="dr-edge-step"><button type="button"${dis} onclick="stepNumEl(this, -${step}, ${minArg}, ${maxArg})" title="−${step}${unit}">−</button>${inputHtml}<button type="button"${dis} onclick="stepNumEl(this, ${step}, ${minArg}, ${maxArg})" title="+${step}${unit}">+</button></div>`;
+}
+
 const EDGE_BOX_LEGEND_HTML = '<div class="dr-edge-legend"><span><i class="dr-edge-swatch on"></i>накл.</span><span><i class="dr-edge-swatch off"></i>вкл.</span></div>';
 
 function renderEdgeBoxHtml({ top, left, centerTitle, centerSub = '', right, bottom, isFrame = false, attrs = {} }) {
@@ -683,7 +704,7 @@ function buildBackZoneHTML(zone) {
     html += `
       <div class="row" style="margin-top:6px;">
         <label>Глибина вкладання (від заднього торця, мм)</label>
-        <input type="number" min="0" step="0.1" value="${cfg.groove_setback}" style="width:75px;" oninput="setBackGrooveSetback('${zone}', this.value)">
+        ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${cfg.groove_setback}" oninput="setBackGrooveSetback('${zone}', this.value)">`, 0.5, 0)}
       </div>
       <div class="row" style="margin-top:4px;">
         <label class="chk">
@@ -698,7 +719,7 @@ function buildBackZoneHTML(zone) {
     html += `
       <div class="row" style="margin-top:6px;">
         <label>Глибина вкладання (занурення площини від заднього торця, мм)</label>
-        <input type="number" min="0" step="0.5" value="${cfg.dsp_inset_depth}" style="width:75px;" oninput="setBackDspInsetDepth('${zone}', this.value)">
+        ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${cfg.dsp_inset_depth}" oninput="setBackDspInsetDepth('${zone}', this.value)">`, 0.5, 0)}
       </div>
     `;
   }
@@ -770,8 +791,8 @@ function buildBackZoneHTML(zone) {
       <div class="sub-panel">
         <div class="row">
           <label>${isHdfSlats ? 'Перемички підсилення: к-ть / висота (мм)' : 'Кількість / Висота перемички (мм)'}</label>
-          <div style="display:flex; gap:6px;">
-            <input type="number" min="1" max="20" step="1" value="${scount}" style="width:54px;" onchange="changeBackSlatCount('${zone}', this.value)">
+          <div style="display:flex; gap:8px; align-items:center;">
+            ${stepWrapHtml(`<input type="number" min="1" max="20" step="1" value="${scount}" onchange="changeBackSlatCount('${zone}', this.value)">`, 1, 1, 20)}
             <input type="number" min="20" step="1" value="${sh}" style="width:68px;" oninput="setBackSlatHeight('${zone}', this.value)">
           </div>
         </div>
@@ -834,37 +855,6 @@ function renderCarcassZone() {
 
   if (hasBot) {
     html += `
-      <div class="joint-split-box">
-        <div class="joint-side-col">
-          <div class="joint-side-label">Лівий край дна</div>
-          <div class="seg">
-            <button class="${cCfg.bottom_left_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'left', 'inset')">Вкладне</button>
-            <button class="${cCfg.bottom_left_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'left', 'overlay')">Накладне</button>
-          </div>
-        </div>
-        <button type="button" class="link-chain-btn ${botLinked ? 'linked' : ''}" onclick="toggleHorizontalJointLink('${zone}', 'bottom')" title="${botLinked ? 'Стики зліва і справа синхронізовані (натисніть, щоб розділити)' : 'Стики налаштовуються окремо (натисніть, щоб синхронізувати)'}">
-          ${botLinked ? '🔗' : '⛓️‍💥'}
-        </button>
-        <div class="joint-side-col">
-          <div class="joint-side-label">Правий край дна</div>
-          <div class="seg">
-            <button class="${cCfg.bottom_right_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'right', 'inset')">Вкладне</button>
-            <button class="${cCfg.bottom_right_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'right', 'overlay')">Накладне</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    if (botHasInset) {
-      html += `
-        <div class="row">
-          <label>Глибина вкладання дна (занурення площини, мм)</label>
-          <input type="number" value="${cCfg.bottom_inset_depth}" min="0" step="0.5" oninput="setCarcassZoneField('${zone}', 'bottom_inset_depth', parseFloat(this.value)||0, false)">
-        </div>
-      `;
-    }
-
-    html += `
       <div class="row">
         <label>Тип дна (царги)</label>
         <div class="seg">
@@ -898,14 +888,45 @@ function renderCarcassZone() {
         html += `
           <div class="row" style="margin-top:6px;">
             <label>Втопленість спереду / ззаду (мм)</label>
-            <div style="display:flex; gap:6px;">
-              <input type="number" data-highlight="bottom_${zone}_front" value="${cCfg.bottom_stretcher_front_recess}" min="0" step="0.5" style="width:62px;" title="Втопленість передньої царги від стійки (стандарт 1 мм)" ${!cCfg.bottom_stretcher_front ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'bottom_stretcher_front_recess', Math.max(0, parseFloat(this.value)||0), false)">
-              <input type="number" data-highlight="bottom_${zone}_back" value="${cCfg.bottom_stretcher_back_recess}" min="0" step="0.5" style="width:62px;" title="Втопленість задньої царги (стандарт 0 мм)" ${!cCfg.bottom_stretcher_back ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'bottom_stretcher_back_recess', Math.max(0, parseFloat(this.value)||0), false)">
+            <div style="display:flex; gap:8px; align-items:center;">
+              ${stepWrapHtml(`<input type="number" data-highlight="bottom_${zone}_front" value="${cCfg.bottom_stretcher_front_recess}" min="0" step="0.5" title="Втопленість передньої царги від стійки (стандарт 1 мм)" ${!cCfg.bottom_stretcher_front ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'bottom_stretcher_front_recess', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0, null, !cCfg.bottom_stretcher_front)}
+              ${stepWrapHtml(`<input type="number" data-highlight="bottom_${zone}_back" value="${cCfg.bottom_stretcher_back_recess}" min="0" step="0.5" title="Втопленість задньої царги (стандарт 0 мм)" ${!cCfg.bottom_stretcher_back ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'bottom_stretcher_back_recess', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0, null, !cCfg.bottom_stretcher_back)}
             </div>
           </div>
         `;
       }
       html += `</div>`;
+    }
+
+    html += `
+      <div class="joint-split-box">
+        <div class="joint-side-col">
+          <div class="joint-side-label">Лівий край дна</div>
+          <div class="seg">
+            <button class="${cCfg.bottom_left_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'left', 'inset')">Вкладне</button>
+            <button class="${cCfg.bottom_left_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'left', 'overlay')">Накладне</button>
+          </div>
+        </div>
+        <button type="button" class="link-chain-btn ${botLinked ? 'linked' : ''}" onclick="toggleHorizontalJointLink('${zone}', 'bottom')" title="${botLinked ? 'Стики зліва і справа синхронізовані (натисніть, щоб розділити)' : 'Стики налаштовуються окремо (натисніть, щоб синхронізувати)'}">
+          ${botLinked ? '🔗' : '⛓️‍💥'}
+        </button>
+        <div class="joint-side-col">
+          <div class="joint-side-label">Правий край дна</div>
+          <div class="seg">
+            <button class="${cCfg.bottom_right_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'right', 'inset')">Вкладне</button>
+            <button class="${cCfg.bottom_right_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'bottom', 'right', 'overlay')">Накладне</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (botHasInset) {
+      html += `
+        <div class="row">
+          <label>Глибина вкладання дна (занурення площини, мм)</label>
+          ${stepWrapHtml(`<input type="number" value="${cCfg.bottom_inset_depth}" min="0" step="0.5" oninput="setCarcassZoneField('${zone}', 'bottom_inset_depth', parseFloat(this.value)||0, false)">`, 0.5, 0)}
+        </div>
+      `;
     }
   }
   html += `</div>`;
@@ -926,37 +947,6 @@ function renderCarcassZone() {
   `;
 
   if (hasTop) {
-    html += `
-      <div class="joint-split-box">
-        <div class="joint-side-col">
-          <div class="joint-side-label">Лівий край кришки</div>
-          <div class="seg">
-            <button class="${cCfg.top_left_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'left', 'inset')">Вкладна</button>
-            <button class="${cCfg.top_left_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'left', 'overlay')">Накладна</button>
-          </div>
-        </div>
-        <button type="button" class="link-chain-btn ${topLinked ? 'linked' : ''}" onclick="toggleHorizontalJointLink('${zone}', 'top')" title="${topLinked ? 'Стики зліва і справа синхронізовані (натисніть, щоб розділити)' : 'Стики налаштовуються окремо (натисніть, щоб синхронізувати)'}">
-          ${topLinked ? '🔗' : '⛓️‍💥'}
-        </button>
-        <div class="joint-side-col">
-          <div class="joint-side-label">Правий край кришки</div>
-          <div class="seg">
-            <button class="${cCfg.top_right_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'right', 'inset')">Вкладна</button>
-            <button class="${cCfg.top_right_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'right', 'overlay')">Накладна</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    if (topHasInset) {
-      html += `
-        <div class="row">
-          <label>Глибина вкладання кришки (занурення площини, мм)</label>
-          <input type="number" value="${cCfg.top_inset_depth}" min="0" step="0.5" oninput="setCarcassZoneField('${zone}', 'top_inset_depth', parseFloat(this.value)||0, false)">
-        </div>
-      `;
-    }
-
     html += `
       <div class="row">
         <label>Тип кришки (царги)</label>
@@ -991,14 +981,45 @@ function renderCarcassZone() {
         html += `
           <div class="row" style="margin-top:6px;">
             <label>Втопленість спереду / ззаду (мм)</label>
-            <div style="display:flex; gap:6px;">
-              <input type="number" data-highlight="top_${zone}_front" value="${cCfg.top_stretcher_front_recess}" min="0" step="0.5" style="width:62px;" title="Втопленість передньої царги від стійки (стандарт 1 мм)" ${!cCfg.top_stretcher_front ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'top_stretcher_front_recess', Math.max(0, parseFloat(this.value)||0), false)">
-              <input type="number" data-highlight="top_${zone}_back" value="${cCfg.top_stretcher_back_recess}" min="0" step="0.5" style="width:62px;" title="Втопленість задньої царги (стандарт 0 мм)" ${!cCfg.top_stretcher_back ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'top_stretcher_back_recess', Math.max(0, parseFloat(this.value)||0), false)">
+            <div style="display:flex; gap:8px; align-items:center;">
+              ${stepWrapHtml(`<input type="number" data-highlight="top_${zone}_front" value="${cCfg.top_stretcher_front_recess}" min="0" step="0.5" title="Втопленість передньої царги від стійки (стандарт 1 мм)" ${!cCfg.top_stretcher_front ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'top_stretcher_front_recess', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0, null, !cCfg.top_stretcher_front)}
+              ${stepWrapHtml(`<input type="number" data-highlight="top_${zone}_back" value="${cCfg.top_stretcher_back_recess}" min="0" step="0.5" title="Втопленість задньої царги (стандарт 0 мм)" ${!cCfg.top_stretcher_back ? 'disabled' : ''} oninput="setCarcassZoneField('${zone}', 'top_stretcher_back_recess', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0, null, !cCfg.top_stretcher_back)}
             </div>
           </div>
         `;
       }
       html += `</div>`;
+    }
+
+    html += `
+      <div class="joint-split-box">
+        <div class="joint-side-col">
+          <div class="joint-side-label">Лівий край кришки</div>
+          <div class="seg">
+            <button class="${cCfg.top_left_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'left', 'inset')">Вкладна</button>
+            <button class="${cCfg.top_left_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'left', 'overlay')">Накладна</button>
+          </div>
+        </div>
+        <button type="button" class="link-chain-btn ${topLinked ? 'linked' : ''}" onclick="toggleHorizontalJointLink('${zone}', 'top')" title="${topLinked ? 'Стики зліва і справа синхронізовані (натисніть, щоб розділити)' : 'Стики налаштовуються окремо (натисніть, щоб синхронізувати)'}">
+          ${topLinked ? '🔗' : '⛓️‍💥'}
+        </button>
+        <div class="joint-side-col">
+          <div class="joint-side-label">Правий край кришки</div>
+          <div class="seg">
+            <button class="${cCfg.top_right_joint === 'inset' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'right', 'inset')">Вкладна</button>
+            <button class="${cCfg.top_right_joint === 'overlay' ? 'active' : ''}" onclick="setHorizontalSideJoint('${zone}', 'top', 'right', 'overlay')">Накладна</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (topHasInset) {
+      html += `
+        <div class="row">
+          <label>Глибина вкладання кришки (занурення площини, мм)</label>
+          ${stepWrapHtml(`<input type="number" value="${cCfg.top_inset_depth}" min="0" step="0.5" oninput="setCarcassZoneField('${zone}', 'top_inset_depth', parseFloat(this.value)||0, false)">`, 0.5, 0)}
+        </div>
+      `;
     }
   }
   html += `</div>`;
@@ -2262,7 +2283,7 @@ function renderDrawerModule() {
         html += `
           <div class="row" style="margin-top:6px;">
             <label>Глибина вкладання від торця (мм)</label>
-            <input type="number" min="0" step="0.5" value="${dm.ov_inset_depth}" style="width:72px;" oninput="setDrawerModField('ov_inset_depth', Math.max(0, parseFloat(this.value)||0), false)">
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${dm.ov_inset_depth}" oninput="setDrawerModField('ov_inset_depth', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0)}
           </div>
         `;
       }
@@ -2298,7 +2319,7 @@ function renderDrawerModule() {
             <div class="dr-gap-cell">
               <span>${isHdfBot ? 'Паз ЛХДФ' : 'Дно ДСП'} (мм)</span>
               ${isHdfBot
-                ? `<input type="number" min="0" step="0.5" value="${dm.hdf_groove_setback}" title="Відступ пазу під ЛХДФ знизу" oninput="setDrawerModField('hdf_groove_setback', Math.max(0, parseFloat(this.value)||0), false)">`
+                ? stepWrapHtml(`<input type="number" min="0" step="0.5" value="${dm.hdf_groove_setback}" title="Відступ пазу під ЛХДФ знизу" oninput="setDrawerModField('hdf_groove_setback', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0)
                 : `<input type="number" min="10" step="0.5" value="${dm.bottom_t}" oninput="setDrawerModField('bottom_t', Math.max(10, parseFloat(this.value)||18), false)">`}
             </div>
           </div>
@@ -2320,7 +2341,7 @@ function renderDrawerModule() {
         html += `
           <div class="row" style="margin-top:7px;">
             <label>Бічний зазор фасаду (мм)</label>
-            <input type="number" min="0" step="0.5" value="${dm.side_gap_lr}" style="width:72px;" oninput="setDrawerModField('side_gap_lr', Math.max(0, parseFloat(this.value)||0), false)">
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${dm.side_gap_lr}" oninput="setDrawerModField('side_gap_lr', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0)}
           </div>
         `;
       }
@@ -2448,7 +2469,7 @@ function renderDrawerModule() {
 
             <div class="row" style="margin-top:7px;">
               <label>Уступ спереду від площини (мм)</label>
-              <input type="number" min="0" step="1" value="${scfg.front_recess}" style="width:68px;" oninput="setDrawerSecField(${sIdx}, 'front_recess', Math.max(0, parseNum(this.value,0)), false)">
+              ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${scfg.front_recess}" oninput="setDrawerSecField(${sIdx}, 'front_recess', Math.max(0, parseNum(this.value,0)), false)">`, 0.5, 0)}
             </div>
           </div>
         `;
@@ -2488,7 +2509,7 @@ function renderDrawerModule() {
         html += `
           <div class="row" style="margin-top:8px;">
             <label>Зазор між фасадами шухляд (мм)</label>
-            <input type="number" min="0" step="0.5" value="${scfg.gap_between}" style="width:68px;" oninput="setDrawerSecField(${sIdx}, 'gap_between', Math.max(0, parseFloat(this.value)||0), false)">
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${scfg.gap_between}" oninput="setDrawerSecField(${sIdx}, 'gap_between', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0)}
           </div>
         `;
       } else {
@@ -2497,23 +2518,21 @@ function renderDrawerModule() {
           <div class="row" style="margin-top:8px;">
             <label>Відкривання (зазори)</label>
             <div class="seg">
-              <button class="${!isTipOn ? 'active' : ''}" onclick="setDrawerSecOpening(${sIdx}, 'handle')">За фасад (30/30)</button>
-              <button class="${isTipOn ? 'active' : ''}" onclick="setDrawerSecOpening(${sIdx}, 'tip_on')">Tip-On (3/3)</button>
+              <button class="${!isTipOn ? 'active' : ''}" onclick="setDrawerSecOpening(${sIdx}, 'handle')">За фасад</button>
+              <button class="${isTipOn ? 'active' : ''}" onclick="setDrawerSecOpening(${sIdx}, 'tip_on')">Tip-On</button>
             </div>
           </div>
-          <div class="dr-3gaps">
-            <div class="dr-gap-cell">
-              <span>Зверху (мм)</span>
-              <input type="number" min="0" step="0.5" value="${scfg.gap_top}" oninput="setDrawerSecField(${sIdx}, 'gap_top', Math.max(0, parseFloat(this.value)||0), false)">
-            </div>
-            <div class="dr-gap-cell">
-              <span>Між (мм)</span>
-              <input type="number" min="0" step="0.5" value="${scfg.gap_between}" oninput="setDrawerSecField(${sIdx}, 'gap_between', Math.max(0, parseFloat(this.value)||0), false)">
-            </div>
-            <div class="dr-gap-cell">
-              <span>Знизу (мм)</span>
-              <input type="number" min="0" step="0.5" value="${scfg.gap_bottom}" oninput="setDrawerSecField(${sIdx}, 'gap_bottom', Math.max(0, parseFloat(this.value)||0), false)">
-            </div>
+          <div class="row" style="margin-top:6px;">
+            <label>Над верхньою шухлядою (мм)</label>
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${scfg.gap_top}" oninput="setDrawerSecField(${sIdx}, 'gap_top', Math.max(0, parseNum(this.value,0)), false)">`, 0.5, 0)}
+          </div>
+          <div class="row">
+            <label>Між шухлядами (мм)</label>
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${scfg.gap_between}" oninput="setDrawerSecField(${sIdx}, 'gap_between', Math.max(0, parseNum(this.value,0)), false)">`, 0.5, 0)}
+          </div>
+          <div class="row">
+            <label>Під нижньою шухлядою (мм)</label>
+            ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${scfg.gap_bottom}" oninput="setDrawerSecField(${sIdx}, 'gap_bottom', Math.max(0, parseNum(this.value,0)), false)">`, 0.5, 0)}
           </div>
         `;
       }
@@ -2964,7 +2983,7 @@ function buildDividerOffsetPanelInnerHtml(zone, divRes, t, divCount, offArr) {
               </div>
             </div>
             <span class="div-ov-sep">/</span>
-            <span class="div-ov-seam" id="div_ov_seam_${zone}_${i}" title="Зазор між фасадами (змінюється у вкладці «Фасади»)">${sg}</span>
+            <span class="div-ov-seam" id="div_ov_seam_${zone}_${i}" title="Зазор між фасадами (змінюється у вкладці «Фасади»)">${sg} мм</span>
             <span class="div-ov-sep">/</span>
             <div class="div-ov-side">
               <span class="div-ov-lbl">П:</span>
@@ -3160,7 +3179,7 @@ function renderShelfZone() {
             <input type="checkbox" ${cfg.recess_enabled ? 'checked' : ''} onchange="setShelfField('${zone}', 'recess_enabled', this.checked, true)">
             <span>Відступ спереду від краю (мм; «-» виступ за стійку)</span>
           </label>
-          <input type="number" value="${cfg.recess_mm}" step="0.5" ${!cfg.recess_enabled ? 'disabled' : ''} oninput="setShelfField('${zone}', 'recess_mm', parseNum(this.value,0), false)">
+          ${stepWrapHtml(`<input type="number" value="${cfg.recess_mm}" step="0.5" ${!cfg.recess_enabled ? 'disabled' : ''} oninput="setShelfField('${zone}', 'recess_mm', parseNum(this.value,0), false)">`, 0.5, null, null, !cfg.recess_enabled)}
         </div>
         <div style="font-size:11px; color:#64748b; text-align:right; margin-top:-4px; margin-bottom:0;">
           Глибина полиці: <b id="shelf_depth_val">${shelfDepth} мм</b> (від площини до задньої стінки: ${maxDepth} мм)
@@ -3236,7 +3255,7 @@ function renderShelfZone() {
           </label>
           ${tOn && facOnForZone
             ? `<div style="display:inline-flex; align-items:center; gap:3px; font-size:10.5px; color:#475569;">
-                <input type="number" min="0" step="0.5" value="${tGap}" style="width:46px; padding:1px 3px; font-size:11px;" title="Відступ від внутрішньої площини фасаду (мм)" oninput="setShelfItemTipOnGap('${zone}', '${band}', ${itemIdx}, this.value)">
+                ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${tGap}" title="Відступ від внутрішньої площини фасаду (мм)" oninput="setShelfItemTipOnGap('${zone}', '${band}', ${itemIdx}, this.value)">`, 0.5, 0)}
                 <span>мм</span>
               </div>`
             : `<span style="font-size:10.5px; color:#94a3b8;">${facOnForZone ? 'звичайна' : 'потрібні фасади'}</span>`}
@@ -3258,7 +3277,7 @@ function renderShelfZone() {
         <div class="sub-panel" id="${panelId}"${panelStyle ? ` style="${panelStyle}"` : ''}>
           <div class="row">
             <label>${countLabel}</label>
-            <input type="number" min="0" max="20" step="1" value="${cnt}" style="width:68px;" onchange="changeShelfCount('${zone}', '${band}', this.value)">
+            ${stepWrapHtml(`<input type="number" min="0" max="20" step="1" value="${cnt}" onchange="changeShelfCount('${zone}', '${band}', this.value)">`, 1, 0, 20)}
           </div>
           ${spanNoteHtml}
       `;
@@ -3703,10 +3722,6 @@ function renderFacadeZone() {
     html += `
       <div class="zebra-band zebra-gray">
         ${extDrNoticeHtml}
-        <div class="row">
-          <label>Глибина вкладання фасаду від торця (мм)</label>
-          <input type="number" min="0" step="0.5" value="${fCfg.inset_depth}" style="width:75px;" ${allOverlay ? 'disabled' : ''} oninput="setFacadeField('${zone}', 'inset_depth', Math.max(0, parseNum(this.value,0)), false)">
-        </div>
     `;
 
     const facEdgeHtml = (key, gap, name) => {
@@ -3726,7 +3741,7 @@ function renderFacadeZone() {
     };
 
     html += `
-      <div class="dr-preset-strip" style="margin-top:6px;">
+      <div class="dr-preset-strip" style="margin-top:0;">
         <span style="font-size:11px; font-weight:600; color:#475569;">Як фасад лягає на край корпусу:</span>
         <div class="inline-row-sm">
           <button type="button" class="dr-mini-btn" onclick="setFacadeOvAllSides('${zone}', true)">Усі накл.</button>
@@ -3756,8 +3771,8 @@ function renderFacadeZone() {
         html += `
           <div class="row">
             <label>Зазор від внутрішньої стійки (мм)</label>
-            <div style="display:flex; gap:4px; align-items:center;">
-              <input type="number" min="0" step="0.5" value="${fCfg.gap_divider}" style="width:62px;" oninput="setFacadeField('${zone}', 'gap_divider', Math.max(0, parseFloat(this.value)||0), false)">
+            <div style="display:flex; gap:6px; align-items:center;">
+              ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${fCfg.gap_divider}" oninput="setFacadeField('${zone}', 'gap_divider', Math.max(0, parseFloat(this.value)||0), false)">`, 0.5, 0)}
               <button type="button" class="preset-btn" onclick="setFacadeGapPreset('${zone}', 'gap_divider', 1.5)">1.5</button>
               <button type="button" class="preset-btn" onclick="setFacadeGapPreset('${zone}', 'gap_divider', 3)">3</button>
             </div>
@@ -3770,22 +3785,20 @@ function renderFacadeZone() {
     html += `
       <div class="zebra-band zebra-white">
         <div class="row">
-          <label>Кількість / Товщина (мм)</label>
-          <div style="display:flex; gap:6px;">
-            <input type="number" min="1" max="12" step="1" value="${n}" style="width:54px;" onchange="changeFacadeCount('${zone}', this.value)">
-            <input type="number" min="4" step="0.5" value="${fCfg.thickness}" style="width:62px;" oninput="setFacadeField('${zone}', 'thickness', parseFloat(this.value)||18, false)">
-          </div>
+          <label>Кількість фасадів</label>
+          ${stepWrapHtml(`<input type="number" min="1" max="12" step="1" value="${n}" onchange="changeFacadeCount('${zone}', this.value)">`, 1, 1, 12)}
         </div>
-        <div class="fac-grid" style="grid-template-columns:1fr;">
-          <div class="fac-field">
-            <label>Зазор між фасадами (мм)</label>
-            <div class="fac-field-row">
-              <input type="number" min="0" step="0.5" value="${fCfg.gap_between}" oninput="setFacadeField('${zone}', 'gap_between', parseFloat(this.value)||0, false)">
-              <button type="button" class="preset-btn" onclick="setFacadeGapPreset('${zone}', 'gap_between', 2)">2</button>
-              <button type="button" class="preset-btn" onclick="setFacadeGapPreset('${zone}', 'gap_between', 3)">3</button>
-              <button type="button" class="preset-btn" onclick="setFacadeGapPreset('${zone}', 'gap_between', 4)">4</button>
-            </div>
-          </div>
+        <div class="row">
+          <label>Товщина фасадів (мм)</label>
+          <input type="number" min="4" step="0.5" value="${fCfg.thickness}" style="width:75px;" oninput="setFacadeField('${zone}', 'thickness', parseNum(this.value,18), false)">
+        </div>
+        <div class="row">
+          <label>Зазор між фасадами (мм)</label>
+          ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${fCfg.gap_between}" oninput="setFacadeField('${zone}', 'gap_between', parseNum(this.value,0), false)">`, 0.5, 0)}
+        </div>
+        <div class="row">
+          <label>Глибина вкладання фасаду від торця (мм)</label>
+          ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${fCfg.inset_depth}" ${allOverlay ? 'disabled' : ''} oninput="setFacadeField('${zone}', 'inset_depth', Math.max(0, parseNum(this.value,0)), false)">`, 0.5, 0, null, allOverlay)}
         </div>
       </div>
 
@@ -3823,11 +3836,11 @@ function renderFacadeZone() {
         html += `
           <div style="display:flex; align-items:center; justify-content:space-between; margin-top:4px; gap:6px;">
             <span style="font-size:11px; color:#475569;">Поділ по висоті (фасадів):</span>
-            <div style="display:flex; align-items:center; gap:5px;">
-              <input type="number" min="1" max="12" step="1" value="${rc}" style="width:48px;" title="Кількість фасадів по висоті у цій колонці" onchange="setFacadeColSplitCount('${zone}', ${i}, this.value)">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              ${stepWrapHtml(`<input type="number" min="1" max="12" step="1" value="${rc}" title="Кількість фасадів по висоті у цій колонці" onchange="setFacadeColSplitCount('${zone}', ${i}, this.value)">`, 1, 1, 12)}
               ${rc > 1 ? `
                 <span style="font-size:11px; color:#64748b;">Зазор:</span>
-                <input type="number" min="0" step="0.5" value="${cs.gap}" style="width:48px;" title="Зазор по висоті між фасадами" oninput="setFacadeColSplitGap('${zone}', ${i}, this.value)">
+                ${stepWrapHtml(`<input type="number" min="0" step="0.5" value="${cs.gap}" title="Зазор по висоті між фасадами" oninput="setFacadeColSplitGap('${zone}', ${i}, this.value)">`, 0.5, 0)}
               ` : ''}
             </div>
           </div>
@@ -4261,6 +4274,8 @@ function getPayloadObject() {
     hdf_thick: parseFloat(document.getElementById('hdf_thick').value) || 3,
     inset_step_on: document.getElementById('inset_step_on').checked,
     gava_grooves_on: document.getElementById('gava_grooves_on') ? document.getElementById('gava_grooves_on').checked : true,
+    gava_auto_recognize_on: document.getElementById('gava_auto_recognize_on') ? document.getElementById('gava_auto_recognize_on').checked : false,
+    copy_mats_by_tag_on: document.getElementById('copy_mats_by_tag_on') ? document.getElementById('copy_mats_by_tag_on').checked : true,
     carcass_main: state.carcass_main,
     carcass_ent: state.carcass_ent,
     back_main: state.back_main,
@@ -4335,9 +4350,164 @@ function createCab() {
   sketchup.create_cabinet(JSON.stringify(payload));
 }
 
+function setSegActiveByOnclick(selector, matchText) {
+  const btns = document.querySelectorAll(selector);
+  btns.forEach(b => {
+    const attr = b.getAttribute('onclick') || '';
+    b.classList.toggle('active', attr.includes(matchText));
+  });
+}
+
+function setSegActiveByDataVal(parentId, val) {
+  const parent = document.getElementById(parentId);
+  if (!parent) return;
+  Array.from(parent.children).forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-val') === String(val));
+  });
+}
+
+function applyPlinthSideDom(side, on, recess) {
+  const chk = document.getElementById(`plinth_${side}_on`);
+  const btn = document.getElementById(`plinth_btn_${side}`);
+  const inp = document.getElementById(`plinth_${side}_recess`);
+  const step = document.getElementById(`plinth_step_${side}`);
+  const active = !!on;
+  if (chk) chk.checked = active;
+  if (btn) btn.classList.toggle('is-on', active);
+  if (inp) {
+    inp.disabled = !active;
+    if (recess !== undefined && recess !== null) inp.value = recess;
+  }
+  if (step) {
+    step.querySelectorAll('button').forEach(b => { b.disabled = !active; });
+  }
+}
+
+function loadCabinetState(data, displayName) {
+  if (!data || typeof data !== 'object') return;
+
+  const setValById = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null) el.value = val;
+  };
+  const setChkById = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!val;
+  };
+
+  setValById('name', data.name);
+  setValById('w', data.w);
+  setValById('h', data.h);
+  setValById('d', data.d);
+  setValById('thickness', data.thickness);
+  setValById('hdf_thick', data.hdf_thick);
+  setChkById('inset_step_on', data.inset_step_on !== false);
+  setChkById('gava_grooves_on', data.gava_grooves_on !== false);
+  setChkById('gava_auto_recognize_on', !!data.gava_auto_recognize_on);
+  setChkById('copy_mats_by_tag_on', data.copy_mats_by_tag_on !== false);
+  const copyMatsRow = document.getElementById('copy_mats_by_tag_row');
+  if (copyMatsRow) copyMatsRow.classList.remove('hidden');
+
+  state.entresol_on = !!data.entresol_on;
+  setValById('entresol_h', data.entresol_h || 500);
+  setValById('entresol_d', data.entresol_d === null || data.entresol_d === undefined ? '' : data.entresol_d);
+  state.entresol_align = data.entresol_align === 'back' ? 'back' : 'front';
+  setSegActiveByDataVal('seg_entresol_align', state.entresol_align);
+  setSegActiveByOnclick('[data-highlight="entresol"] .seg button', state.entresol_on ? 'true' : 'false');
+  const entBox = document.getElementById('entresol_box');
+  if (entBox) entBox.classList.toggle('hidden', !state.entresol_on);
+
+  state.plinth_on = !!data.plinth_on;
+  state.plinth_mode = data.plinth_mode === 'between' ? 'between' : 'under';
+  setValById('plinth_h', data.plinth_h !== undefined ? data.plinth_h : 100);
+  setSegActiveByOnclick('[data-highlight="plinth"] > .row .seg button', state.plinth_on ? 'true' : 'false');
+  setSegActiveByOnclick('#plinth_box > .row .seg button', `'${state.plinth_mode}'`);
+  const plinthBox = document.getElementById('plinth_box');
+  if (plinthBox) plinthBox.classList.toggle('hidden', !state.plinth_on);
+  applyPlinthSideDom('front', data.plinth_front_on !== false, data.plinth_front_recess);
+  applyPlinthSideDom('back', !!data.plinth_back_on, data.plinth_back_recess);
+  applyPlinthSideDom('left', !!data.plinth_left_on, data.plinth_left_recess);
+  applyPlinthSideDom('right', !!data.plinth_right_on, data.plinth_right_recess);
+
+  state.side_left_on = !!data.side_left_on;
+  state.side_left_base = data.side_left_base === 'plinth' ? 'plinth' : 'floor';
+  setValById('side_left_w', data.side_left_w === null || data.side_left_w === undefined ? '' : data.side_left_w);
+  setChkById('side_left_l_shape', !!data.side_left_l_shape);
+  setValById('side_left_strip_w', data.side_left_strip_w || 70);
+  const sllRow = document.getElementById('side_left_strip_row');
+  if (sllRow) sllRow.classList.toggle('hidden', !data.side_left_l_shape);
+  setSegActiveByDataVal('seg_side_left_on', state.side_left_on ? '1' : '0');
+  setSegActiveByDataVal('side_left_base_row', state.side_left_base);
+  const slBaseSeg = document.querySelector('#side_left_base_row .seg');
+  if (slBaseSeg) Array.from(slBaseSeg.children).forEach(b => b.classList.toggle('active', b.getAttribute('data-val') === state.side_left_base));
+
+  state.side_right_on = !!data.side_right_on;
+  state.side_right_base = data.side_right_base === 'plinth' ? 'plinth' : 'floor';
+  setValById('side_right_w', data.side_right_w === null || data.side_right_w === undefined ? '' : data.side_right_w);
+  setChkById('side_right_l_shape', !!data.side_right_l_shape);
+  setValById('side_right_strip_w', data.side_right_strip_w || 70);
+  const srlRow = document.getElementById('side_right_strip_row');
+  if (srlRow) srlRow.classList.toggle('hidden', !data.side_right_l_shape);
+  setSegActiveByDataVal('seg_side_right_on', state.side_right_on ? '1' : '0');
+  const srBaseSeg = document.querySelector('#side_right_base_row .seg');
+  if (srBaseSeg) Array.from(srBaseSeg.children).forEach(b => b.classList.toggle('active', b.getAttribute('data-val') === state.side_right_base));
+
+  if (data.carcass_main) state.carcass_main = Object.assign(state.carcass_main, deepClone(data.carcass_main));
+  if (data.carcass_ent) state.carcass_ent = Object.assign(state.carcass_ent, deepClone(data.carcass_ent));
+  if (data.back_main) state.back_main = Object.assign(state.back_main, deepClone(data.back_main));
+  if (data.back_ent) state.back_ent = Object.assign(state.back_ent, deepClone(data.back_ent));
+
+  state.div_main = Math.max(0, parseInt(data.div_main, 10) || 0);
+  state.div_entresol = Math.max(0, parseInt(data.div_entresol, 10) || 0);
+  ['div_main', 'div_entresol'].forEach(key => {
+    const cnt = state[key];
+    const valEl = document.getElementById(`${key}_val`);
+    if (valEl) valEl.textContent = cnt;
+    const decEl = document.getElementById(`${key}_dec`);
+    if (decEl) decEl.disabled = (cnt <= 0);
+    const lblEl = document.getElementById(`${key}_sec_lbl`);
+    if (lblEl) lblEl.textContent = `(${cnt + 1} секц.)`;
+  });
+  if (Array.isArray(data.div_main_widths)) state.div_main_widths = deepClone(data.div_main_widths);
+  if (Array.isArray(data.div_ent_widths)) state.div_ent_widths = deepClone(data.div_ent_widths);
+  if (Array.isArray(data.div_main_offsets)) state.div_main_offsets = deepClone(data.div_main_offsets);
+  if (Array.isArray(data.div_ent_offsets)) state.div_ent_offsets = deepClone(data.div_ent_offsets);
+  if (Array.isArray(data.div_main_seams)) state.div_main_seams = deepClone(data.div_main_seams);
+  if (Array.isArray(data.div_ent_seams)) state.div_ent_seams = deepClone(data.div_ent_seams);
+  setValById('div_recess', data.div_recess !== undefined ? data.div_recess : 1);
+
+  if (data.drawer_mod) state.drawer_mod = Object.assign(state.drawer_mod, deepClone(data.drawer_mod));
+  if (data.shelves_main) state.shelves_main = Object.assign(state.shelves_main, deepClone(data.shelves_main));
+  if (data.shelves_ent) state.shelves_ent = Object.assign(state.shelves_ent, deepClone(data.shelves_ent));
+  if (data.facades_main) state.facades_main = Object.assign(state.facades_main, deepClone(data.facades_main));
+  if (data.facades_ent) state.facades_ent = Object.assign(state.facades_ent, deepClone(data.facades_ent));
+
+  // Показати плашку режиму редагування та змінити кнопку на «Оновити»
+  const banner = document.getElementById('edit_mode_banner');
+  const nameEl = document.getElementById('edit_mode_name');
+  const submitBtn = document.getElementById('btn_submit_cab');
+  if (banner) banner.classList.remove('hidden');
+  if (nameEl) nameEl.textContent = displayName || (String(data.name || '').replace(/\/$/, '') || 'Шафа');
+  if (submitBtn) submitBtn.textContent = 'Оновити';
+
+  updateVisibility();
+  renderCarcassZone();
+  renderDividerSections();
+  renderDrawerModule();
+  renderShelfZone();
+  renderFacadeZone();
+  flushSync();
+}
+
 renderCarcassZone();
 renderDividerSections();
 renderDrawerModule();
 renderShelfZone();
 renderFacadeZone();
-flushSync();
+if (window.sketchup && typeof window.sketchup.dialog_ready === 'function') {
+  window.sketchup.dialog_ready();
+} else if (typeof sketchup !== 'undefined' && typeof sketchup.dialog_ready === 'function') {
+  sketchup.dialog_ready();
+} else {
+  flushSync();
+}

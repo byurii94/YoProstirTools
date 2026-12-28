@@ -17,6 +17,70 @@ module YoProstirTools
 
     MAX_PART_LEN = 2760.0
     STANDARD_SEAM_GAP = 3.0
+    CAB_DICT = 'yoprostir_cabinet'
+    CAB_KEY_PARAMS = 'params_json'
+    CAB_KEY_VERSION = 'schema_ver'
+
+    def self.editable_cabinet_group?(ent)
+      return false unless ent && ent.is_a?(Sketchup::Group) && ent.valid?
+
+      raw = ent.get_attribute(CAB_DICT, CAB_KEY_PARAMS)
+      !raw.nil? && !raw.to_s.strip.empty?
+    end
+
+    def self.find_selected_editable_cabinet(model)
+      return nil unless model && model.respond_to?(:selection)
+
+      sel = model.selection
+      return nil unless sel && sel.length == 1
+
+      cand = sel[0]
+      editable_cabinet_group?(cand) ? cand : nil
+    end
+
+    def self.find_gava_machining_inside(grp, depth = 0)
+      return nil unless grp && grp.valid? && depth < 5
+
+      grp.entities.each do |ent|
+        next unless ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)
+
+        # Ігноруємо наліпки «Gava Label» (зʼявляються після «Знайти панелі») — як групи, так і компоненти
+        ent_name = ent.name.to_s.strip
+        layer_name = (ent.respond_to?(:layer) && ent.layer) ? ent.layer.name.to_s.strip : ''
+        next if ent_name == 'Gava Label' || layer_name == 'Gava Labels'
+
+        dict = ent.attribute_dictionary('gava')
+        if dict
+          d_type = dict['type'].to_s.strip
+          d_sub  = dict['subtype'].to_s.strip
+          d_op   = dict['op_id'].to_s.strip
+          is_own_groove = (d_type == 'phantom' && d_sub == 'groove' && d_op == 'groove_chvert_3_2kh9')
+          is_machining = %w[phantom hole drill fastener hardware cutout].include?(d_type) ||
+                         %w[hole drill groove cutout minifix confirmat dowel hinge].include?(d_sub)
+          if is_machining && !is_own_groove
+            label = ent_name.empty? ? ent.class.name.split('::').last : ent_name
+            details = [
+              (d_type.empty? ? nil : "type=#{d_type}"),
+              (d_sub.empty? ? nil : "subtype=#{d_sub}"),
+              (d_op.empty? ? nil : "op=#{d_op}")
+            ].compact.join(', ')
+            return details.empty? ? label : "#{label} (#{details})"
+          end
+        end
+
+        if ent.is_a?(Sketchup::Group)
+          nested = find_gava_machining_inside(ent, depth + 1)
+          return nested if nested
+        end
+      end
+      nil
+    rescue StandardError
+      nil
+    end
+
+    def self.has_gava_data_inside?(grp, depth = 0)
+      !find_gava_machining_inside(grp, depth).nil?
+    end
 
     def self.add_gava_rebate_to_group(model, grp, rebate_spec, _x, _y, _z, dx, dy, dz)
       return unless model && grp && grp.valid?
@@ -211,7 +275,52 @@ module YoProstirTools
         @cached_parts = nil
         @cached_local_bounds = nil
         @highlight_tag = ''
+        @edit_group = nil
+        @edit_payload_json = nil
+        @last_payload_json = nil
+        @updated_edit_group = false
+        @edit_aborted = false
         clear_axis_locks
+
+        load_selected_cabinet_for_edit
+      end
+
+      def load_selected_cabinet_for_edit
+        model = Sketchup.active_model
+        grp = CabinetBuilder.find_selected_editable_cabinet(model)
+        return unless grp
+
+        gava_hit = CabinetBuilder.find_gava_machining_inside(grp)
+        if gava_hit
+          choice = UI.messagebox(
+            "У шафі «#{grp.name}» вже знайдено дані Gava:\n#{gava_hit}\n\nПри перезбірці вони можуть бути втрачені. Усе одно відкрити шафу для редагування?",
+            MB_YESNO
+          )
+          unless choice == IDYES
+            @edit_aborted = true
+            return
+          end
+        end
+
+        raw_json = grp.get_attribute(CAB_DICT, CAB_KEY_PARAMS).to_s
+        data = Helpers.safe_parse_json(raw_json)
+        return unless data.is_a?(Hash)
+
+        @edit_group = grp
+        @edit_payload_json = raw_json
+        @last_payload_json = raw_json
+
+        tr = grp.transformation
+        @anchor = tr.origin
+        rad = Math.atan2(tr.xaxis.y, tr.xaxis.x)
+        @rotation_deg = ((rad * 180.0 / Math::PI).round) % 360
+        @placed = true
+
+        apply_params(data)
+      rescue StandardError
+        @edit_group = nil
+        @edit_payload_json = nil
+        @placed = false
       end
 
       def default_section_shelf_cfg(num = 3)
@@ -394,6 +503,8 @@ module YoProstirTools
           hdf_thick: 3.0,
           inset_step_on: true,
           gava_grooves_on: true,
+          gava_auto_recognize_on: false,
+          copy_mats_by_tag_on: true,
           carcass_main: default_carcass_zone_cfg,
           carcass_ent: default_carcass_zone_cfg,
           back_main: default_back_config,
@@ -442,16 +553,26 @@ module YoProstirTools
       end
 
       def activate
+        if @edit_aborted
+          exit_tool_safely
+          return
+        end
         @closing = false
         @highlight_tag = ''
         clear_axis_locks
         invalidate_parts_cache
+        if @edit_group && @edit_group.valid?
+          @edit_group.visible = false
+          model = Sketchup.active_model
+          model.selection.clear if model && model.respond_to?(:selection)
+        end
         open_dialog
         update_status
         Sketchup.active_model&.active_view&.invalidate
       end
 
       def deactivate(view)
+        restore_edit_group_visibility
         close_dialog
         view.invalidate if view
       end
@@ -466,9 +587,23 @@ module YoProstirTools
         view.invalidate if view
       end
 
+      def restore_edit_group_visibility
+        if @edit_group && @edit_group.valid? && !@updated_edit_group
+          @edit_group.visible = true
+          model = Sketchup.active_model
+          if model && model.respond_to?(:selection)
+            model.selection.clear
+            model.selection.add(@edit_group)
+          end
+        end
+      rescue StandardError
+        nil
+      end
+
       def exit_tool_safely
         return if @closing
         @closing = true
+        restore_edit_group_visibility
         close_dialog
         model = Sketchup.active_model
         model.select_tool(nil) if model
@@ -1330,10 +1465,10 @@ module YoProstirTools
             right_y1: right_y1,
             bot_y1: bot_y1,
             top_y1: top_y1,
-            gava_reb_left: reb_l,
-            gava_reb_right: reb_r,
-            gava_reb_top: reb_t,
-            gava_reb_bottom: reb_b,
+            gava_reb_left:   reb_l ? :left   : nil,
+            gava_reb_right:  reb_r ? :right  : nil,
+            gava_reb_top:    reb_t ? :top    : nil,
+            gava_reb_bottom: reb_b ? :bottom : nil,
             panels: panels
           }
 
@@ -1664,13 +1799,13 @@ module YoProstirTools
         raw_slw = @params[:side_left_w]
         raw_srw = @params[:side_right_w]
         max_carcass_y1 = ent_on ? [main_y1, ent_y1].max : main_y1
-        full_side_d = max_carcass_y1 - carcass_front_y0
+        panel_front_y = main_fac_info[:enabled] ? main_fac_info[:fy0] : carcass_front_y0
 
         if side_l_on
           sl_z0 = (plinth_on && @params[:side_left_base].to_s == 'plinth') ? ph : 0.0
           sl_h  = (raw_total_h + raw_eh) - sl_z0
           if side_l_l_shape
-            strip_y = main_fac_info[:enabled] ? main_fac_info[:fy0] : carcass_front_y0
+            strip_y = panel_front_y
             parts << {
               name: "#{prefix}Фальш-планка добору ліва",
               x: 0.0, y: strip_y, z: sl_z0, dx: side_l_strip_w, dy: t, dz: sl_h,
@@ -1681,8 +1816,8 @@ module YoProstirTools
             sp_dy = (!raw_slw.nil? && raw_slw.to_f > 0.0) ? [raw_slw.to_f - t, 10.0].max : [max_carcass_y1 - sp_y0, 10.0].max
           else
             sp_x0 = 0.0
-            sp_y0 = carcass_front_y0
-            sp_dy = (!raw_slw.nil? && raw_slw.to_f > 0.0) ? [raw_slw.to_f, MAX_PART_LEN].min : full_side_d
+            sp_y0 = panel_front_y
+            sp_dy = (!raw_slw.nil? && raw_slw.to_f > 0.0) ? [raw_slw.to_f, MAX_PART_LEN].min : [max_carcass_y1 - sp_y0, 10.0].max
           end
           parts << {
             name: "#{prefix}Бокова панель ліва",
@@ -1695,7 +1830,7 @@ module YoProstirTools
           sr_z0 = (plinth_on && @params[:side_right_base].to_s == 'plinth') ? ph : 0.0
           sr_h  = (raw_total_h + raw_eh) - sr_z0
           if side_r_l_shape
-            strip_y = main_fac_info[:enabled] ? main_fac_info[:fy0] : carcass_front_y0
+            strip_y = panel_front_y
             parts << {
               name: "#{prefix}Фальш-планка добору права",
               x: total_w - side_r_strip_w, y: strip_y, z: sr_z0, dx: side_r_strip_w, dy: t, dz: sr_h,
@@ -1706,8 +1841,8 @@ module YoProstirTools
             sp_dy = (!raw_srw.nil? && raw_srw.to_f > 0.0) ? [raw_srw.to_f - t, 10.0].max : [max_carcass_y1 - sp_y0, 10.0].max
           else
             sp_x0 = total_w - t
-            sp_y0 = carcass_front_y0
-            sp_dy = (!raw_srw.nil? && raw_srw.to_f > 0.0) ? [raw_srw.to_f, MAX_PART_LEN].min : full_side_d
+            sp_y0 = panel_front_y
+            sp_dy = (!raw_srw.nil? && raw_srw.to_f > 0.0) ? [raw_srw.to_f, MAX_PART_LEN].min : [max_carcass_y1 - sp_y0, 10.0].max
           end
           parts << {
             name: "#{prefix}Бокова панель права",
@@ -2672,22 +2807,190 @@ module YoProstirTools
       end
 
       # -----------------------------------------------------------------------
-      # 2. ФІНАЛЬНА ПОБУДОВА 3D-ГЕОМЕТРІЇ В SKETCHUP (ГРУПИ БЕЗ ВКЛАДЕНОСТІ)
+      # 2. ФІНАЛЬНА ПОБУДОВА 3D-ГЕОМЕТРІЇ В SKETCHUP (ЄДИНА ГРУПА-ОБГОРТКА)
       # -----------------------------------------------------------------------
+      def collect_part_materials(edit_grp)
+        exact = {}
+        suffix = {}
+        by_tag_counts = Hash.new { |h, k| h[k] = Hash.new(0) }
+        return [exact, suffix, {}] unless edit_grp && edit_grp.valid?
+
+        edit_grp.entities.each do |ent|
+          next unless ent.is_a?(Sketchup::Group) && ent.valid?
+          next unless ent.material
+
+          name = ent.name.to_s
+          layer_name = (ent.respond_to?(:layer) && ent.layer) ? ent.layer.name.to_s.strip : ''
+          next if name.empty? || name == 'Gava Label' || layer_name == 'Gava Labels'
+
+          exact[name] = ent.material
+          suf = name.include?('/') ? name.split('/', 2).last : name
+          suffix[suf] = ent.material
+          by_tag_counts[layer_name][ent.material] += 1 unless layer_name.empty?
+        end
+
+        by_tag = {}
+        by_tag_counts.each do |tag_name, mat_counts|
+          best_mat, = mat_counts.max_by { |_m, cnt| cnt }
+          by_tag[tag_name] = best_mat if best_mat
+        end
+
+        [exact, suffix, by_tag]
+      rescue StandardError
+        [{}, {}, {}]
+      end
+
+      def gava_material_thickness_map
+        by_uuid = {}
+        by_name = {}
+        return { by_uuid: by_uuid, by_name: by_name } unless defined?(Gava::API) && Gava::API.respond_to?(:materials)
+
+        list = Gava::API.materials
+        return { by_uuid: by_uuid, by_name: by_name } unless list.is_a?(Array)
+
+        list.each do |m|
+          next unless m.is_a?(Hash)
+          raw_t = m[:thickness_mm] || m['thickness_mm']
+          next if raw_t.nil?
+          t_val = raw_t.to_f
+          next unless t_val > 0.0
+
+          uuid = (m[:uuid] || m['uuid']).to_s.strip
+          name = (m[:name] || m['name']).to_s.strip
+          by_uuid[uuid] = t_val unless uuid.empty?
+          by_name[name] = t_val unless name.empty?
+        end
+
+        { by_uuid: by_uuid, by_name: by_name }
+      rescue StandardError
+        { by_uuid: {}, by_name: {} }
+      end
+
+      def parse_thickness_from_name(name)
+        str = name.to_s
+        return nil if str.empty?
+
+        if (m = str.match(/\d+(?:[.,]\d+)?\s*[xх×]\s*\d+(?:[.,]\d+)?\s*[xх×]\s*(\d+(?:[.,]\d+)?)\s*(?:мм|mm)?/i))
+          val = m[1].tr(',', '.').to_f
+          return val if val > 0.0
+        end
+
+        if (m = str.match(/(\d+(?:[.,]\d+)?)\s*(?:мм|mm)\b/i))
+          val = m[1].tr(',', '.').to_f
+          return val if val > 0.0
+        end
+
+        nil
+      end
+
+      def material_thickness_mm(mat, gava_map)
+        return nil unless mat
+
+        if mat.respond_to?(:attribute_dictionary)
+          dict = mat.attribute_dictionary('gava')
+          if dict
+            uuid = dict['material_uuid'].to_s.strip
+            return gava_map[:by_uuid][uuid] if !uuid.empty? && gava_map[:by_uuid].key?(uuid)
+          end
+        end
+
+        m_name = mat.respond_to?(:name) ? mat.name.to_s.strip : ''
+        return gava_map[:by_name][m_name] if !m_name.empty? && gava_map[:by_name].key?(m_name)
+
+        parse_thickness_from_name(m_name)
+      rescue StandardError
+        nil
+      end
+
+      def face_dir_key(face)
+        return nil unless face && face.respond_to?(:normal)
+        n = face.normal
+        ax = n.x.abs
+        ay = n.y.abs
+        az = n.z.abs
+        if ax >= ay && ax >= az && ax > 0.5
+          [:x, n.x >= 0 ? 1 : -1]
+        elsif ay >= ax && ay >= az && ay > 0.5
+          [:y, n.y >= 0 ? 1 : -1]
+        elsif az > 0.5
+          [:z, n.z >= 0 ? 1 : -1]
+        end
+      rescue StandardError
+        nil
+      end
+
+      def collect_part_edging(edit_grp)
+        exact = {}
+        suffix = {}
+        return [exact, suffix] unless edit_grp && edit_grp.valid?
+
+        edit_grp.entities.each do |ent|
+          next unless ent.is_a?(Sketchup::Group) && ent.valid?
+
+          name = ent.name.to_s
+          layer_name = (ent.respond_to?(:layer) && ent.layer) ? ent.layer.name.to_s.strip : ''
+          next if name.empty? || name == 'Gava Label' || layer_name == 'Gava Labels'
+
+          edge_map = {}
+          ent.entities.each do |sub|
+            next unless sub.is_a?(Sketchup::Face) && sub.valid?
+            dict = sub.attribute_dictionary('gava')
+            next unless dict && dict['has_edging']
+
+            key = face_dir_key(sub)
+            next unless key
+            edge_map[key] = dict.to_h
+          end
+
+          next if edge_map.empty?
+          exact[name] = edge_map
+          suf = name.include?('/') ? name.split('/', 2).last : name
+          suffix[suf] = edge_map
+        end
+
+        [exact, suffix]
+      rescue StandardError
+        [{}, {}]
+      end
+
+      def apply_part_edging(grp, edge_map)
+        return unless grp && grp.valid? && edge_map && !edge_map.empty?
+
+        grp.entities.each do |sub|
+          next unless sub.is_a?(Sketchup::Face) && sub.valid?
+          key = face_dir_key(sub)
+          next unless key && edge_map.key?(key)
+
+          edge_map[key].each do |k, v|
+            sub.set_attribute('gava', k.to_s, v)
+          end
+        end
+      rescue StandardError
+        nil
+      end
+
+      def format_mm_short(val)
+        f = val.to_f
+        (f - f.round).abs < 0.05 ? f.round.to_s : format('%.1f', f)
+      end
+
       def build_geometry
         model = Sketchup.active_model
         return unless model
 
         parts = cached_parts
         tr = current_transform
+        op_title = @edit_group ? 'Оновити параметричну шафу' : 'Створити параметричну шафу'
+        created_part_groups = []
+        skipped_mats = []
 
-        ok = Helpers.safe_operation(model, 'Створити параметричну шафу') do
+        ok = Helpers.safe_operation(model, op_title) do
           role_tag_names = {
             carcass:       'YoP_Корпус',
             divider:       'YoP_Корпус',
             entresol:      'YoP_Корпус',
+            back_dsp:      'YoP_Корпус',
             hdf:           'YoP_Задня_стінка',
-            back_dsp:      'YoP_Задня_стінка',
             facade:        'YoP_Фасади',
             drawer_facade: 'YoP_Фасади',
             drawer_box:    'YoP_Шухляди',
@@ -2699,16 +3002,51 @@ module YoProstirTools
             filler:        'YoP_Цоколь_та_добори'
           }
           layers_cache = {}
+          saved_mats_exact, saved_mats_suffix, saved_mats_by_tag = collect_part_materials(@edit_group)
+          saved_edge_exact, saved_edge_suffix = collect_part_edging(@edit_group)
+          gava_mat_map = gava_material_thickness_map
+          copy_by_tag = !@edit_group.nil? && (@params[:copy_mats_by_tag_on].nil? ? true : !!@params[:copy_mats_by_tag_on])
+
+          cab_grp = model.active_entities.add_group
+          raw_name = @params[:name].to_s.strip
+          clean_name = raw_name.chomp('/').strip
+          cab_grp.name = clean_name.empty? ? 'YoP_Шафа' : clean_name
+          cab_ents = cab_grp.entities
 
           parts.each do |part|
             next if part[:dx] <= 0.0 || part[:dy] <= 0.0 || part[:dz] <= 0.0
 
-            grp = model.active_entities.add_group
+            grp = cab_ents.add_group
             grp.name = part[:name]
 
             tag_name = role_tag_names[part[:role]] || 'YoP_Корпус'
             layers_cache[tag_name] ||= model.layers.add(tag_name)
             grp.layer = layers_cache[tag_name]
+
+            p_name = part[:name].to_s
+            p_suffix = p_name.include?('/') ? p_name.split('/', 2).last : p_name
+            saved_mat = saved_mats_exact[p_name] || saved_mats_suffix[p_suffix]
+            from_tag = false
+            if saved_mat.nil? && copy_by_tag
+              saved_mat = saved_mats_by_tag[tag_name]
+              from_tag = !saved_mat.nil?
+            end
+
+            if saved_mat
+              part_t = [part[:dx], part[:dy], part[:dz]].min.to_f
+              mat_t = material_thickness_mm(saved_mat, gava_mat_map)
+              if mat_t && (mat_t - part_t).abs > 0.5
+                skipped_mats << {
+                  name: p_name,
+                  source: from_tag ? 'за тегом' : 'збережений',
+                  mat_name: saved_mat.name.to_s,
+                  mat_t: mat_t,
+                  part_t: part_t
+                }
+              else
+                grp.material = saved_mat
+              end
+            end
 
             ents = grp.entities
 
@@ -2727,6 +3065,9 @@ module YoProstirTools
             face.reverse! if face.normal.z < 0
             face.pushpull(part[:dz].mm)
 
+            saved_edges = saved_edge_exact[p_name] || saved_edge_suffix[p_suffix]
+            apply_part_edging(grp, saved_edges) if saved_edges
+
             if (@params[:gava_grooves_on].nil? ? true : !!@params[:gava_grooves_on]) && part[:gava_rebates]
               part[:gava_rebates].each do |reb_side|
                 CabinetBuilder.add_gava_rebate_to_group(
@@ -2738,13 +3079,57 @@ module YoProstirTools
             end
 
             pt_local = Geom::Point3d.new(part[:x].mm, part[:y].mm, part[:z].mm)
-            grp.transformation = tr * Geom::Transformation.translation(pt_local)
+            grp.transformation = Geom::Transformation.translation(pt_local)
+            created_part_groups << grp
           end
+
+          cab_grp.transformation = tr
+          passport_json = @last_payload_json.to_s
+          passport_json = @params.to_json if passport_json.empty?
+          cab_grp.set_attribute(CAB_DICT, CAB_KEY_VERSION, 1)
+          cab_grp.set_attribute(CAB_DICT, CAB_KEY_PARAMS, passport_json)
+
+          if @edit_group && @edit_group.valid?
+            @edit_group.erase!
+            @updated_edit_group = true
+          end
+
+          model.selection.clear
+          model.selection.add(cab_grp)
 
           true
         end
 
+        if ok && !!@params[:gava_auto_recognize_on]
+          run_gava_auto_recognize(created_part_groups)
+        end
+
+        if ok && !skipped_mats.empty?
+          max_lines = 12
+          lines = skipped_mats.first(max_lines).map do |item|
+            "• #{item[:name]} (#{format_mm_short(item[:part_t])} мм) ← «#{item[:mat_name]}» (#{format_mm_short(item[:mat_t])} мм, #{item[:source]})"
+          end
+          extra = skipped_mats.size - max_lines
+          lines << "... та ще #{extra} дет." if extra > 0
+          msg = "Матеріал не застосовано (обнулено) через невідповідність товщини:\n\n" +
+                lines.join("\n") +
+                "\n\nПеревірте й призначте відповідний матеріал вручну."
+          UI.messagebox(msg, MB_OK)
+        end
+
         exit_tool_safely if ok
+      end
+
+      def run_gava_auto_recognize(part_groups)
+        return unless defined?(Gava::API)
+
+        if Gava::API.respond_to?(:recognize_panels)
+          Gava::API.recognize_panels
+        elsif Gava::API.respond_to?(:recognize_panel)
+          Array(part_groups).each { |pg| Gava::API.recognize_panel(pg) if pg && pg.respond_to?(:valid?) && pg.valid? }
+        end
+      rescue StandardError => e
+        warn("YoProstir Tools: Gava auto-recognize skipped (#{e.message})")
       end
 
       # -----------------------------------------------------------------------
@@ -2767,9 +3152,19 @@ module YoProstirTools
         html_path = File.join(__dir__, 'cabinet_builder_ui', 'index.html')
         @dialog.set_file(html_path)
 
+        @dialog.add_action_callback('dialog_ready') do |_ctx|
+          if @edit_group && @edit_group.valid? && @edit_payload_json
+            display_name = @edit_group.name.to_s
+            @dialog.execute_script("loadCabinetState(#{@edit_payload_json}, #{display_name.to_json});")
+          else
+            @dialog.execute_script('flushSync();')
+          end
+        end
+
         @dialog.add_action_callback('update_params') do |_ctx, json_str|
           data = Helpers.safe_parse_json(json_str)
           next unless data
+          @last_payload_json = json_str
           apply_params(data)
           Sketchup.active_model&.active_view&.invalidate
         end
@@ -2785,6 +3180,7 @@ module YoProstirTools
         @dialog.add_action_callback('create_cabinet') do |_ctx, json_str|
           data = Helpers.safe_parse_json(json_str)
           next unless data
+          @last_payload_json = json_str
           apply_params(data)
           build_geometry
         end
@@ -3110,6 +3506,8 @@ module YoProstirTools
         @params[:hdf_thick] = [hash['hdf_thick'].to_f, 1.0].max if hash.key?('hdf_thick')
         @params[:inset_step_on] = !!hash['inset_step_on'] if hash.key?('inset_step_on')
         @params[:gava_grooves_on] = !!hash['gava_grooves_on'] if hash.key?('gava_grooves_on')
+        @params[:gava_auto_recognize_on] = !!hash['gava_auto_recognize_on'] if hash.key?('gava_auto_recognize_on')
+        @params[:copy_mats_by_tag_on] = !!hash['copy_mats_by_tag_on'] if hash.key?('copy_mats_by_tag_on')
 
         @params[:carcass_main] = parse_carcass_zone_cfg(hash['carcass_main']) if hash.key?('carcass_main')
         @params[:carcass_ent]  = parse_carcass_zone_cfg(hash['carcass_ent'])  if hash.key?('carcass_ent')
@@ -3176,6 +3574,102 @@ module YoProstirTools
         @params[:facades_ent]  = parse_facade_cfg(hash['facades_ent'])  if hash.key?('facades_ent')
 
         invalidate_parts_cache
+      end
+    end
+
+    if defined?(Sketchup::Overlay)
+      class EditableCabinetOverlay < Sketchup::Overlay
+        OVERLAY_ID = 'yoprostir.editable_cabinet_highlight'
+
+        def initialize
+          super(OVERLAY_ID, 'YoProstir: Редаговані шафи',
+                description: 'Підсвічує зеленою рамкою вибрані параметричні шафи, які ще можна редагувати.')
+        end
+
+        def get_extents
+          bb = Geom::BoundingBox.new
+          model = Sketchup.active_model
+          return bb unless model
+
+          model.selection.each do |ent|
+            next unless CabinetBuilder.editable_cabinet_group?(ent)
+            next unless ent.visible?
+
+            bb.add(ent.bounds)
+          end
+          bb
+        rescue StandardError
+          Geom::BoundingBox.new
+        end
+
+        def draw(view)
+          model = Sketchup.active_model
+          return unless model
+
+          sel = model.selection
+          return if sel.empty?
+
+          green = Sketchup::Color.new(22, 163, 74, 255)
+          white = Sketchup::Color.new(255, 255, 255, 255)
+
+          sel.each do |ent|
+            next unless CabinetBuilder.editable_cabinet_group?(ent)
+            next unless ent.visible?
+
+            lbb = Geom::BoundingBox.new
+            ent.entities.each { |child| lbb.add(child.bounds) if child.valid? }
+            next if lbb.empty?
+
+            anchor_pt = ent.transformation * lbb.corner(0)
+            sc = view.screen_coords(anchor_pt)
+            segs = 18
+            outer_pts = []
+            inner_pts = []
+            segs.times do |i|
+              ang = (2.0 * Math::PI * i) / segs
+              ca = Math.cos(ang)
+              sa = Math.sin(ang)
+              outer_pts << Geom::Point3d.new(sc.x + ca * 8.5, sc.y + sa * 8.5, 0)
+              inner_pts << Geom::Point3d.new(sc.x + ca * 6.5, sc.y + sa * 6.5, 0)
+            end
+            view.drawing_color = white
+            view.draw2d(GL_POLYGON, outer_pts)
+            view.drawing_color = green
+            view.draw2d(GL_POLYGON, inner_pts)
+          end
+        rescue StandardError
+          nil
+        end
+      end
+
+      def self.ensure_highlight_overlay(model = Sketchup.active_model)
+        return unless model && model.respond_to?(:overlays)
+
+        ov = model.overlays.find { |item| item.overlay_id == EditableCabinetOverlay::OVERLAY_ID }
+        unless ov
+          ov = EditableCabinetOverlay.new
+          model.overlays.add(ov)
+        end
+        ov.enabled = true if ov.respond_to?(:enabled=) && !ov.enabled?
+        model.active_view&.invalidate
+      rescue StandardError
+        nil
+      end
+
+      unless defined?(@overlay_app_observer_added) && @overlay_app_observer_added
+        class EditableCabinetAppObserver < Sketchup::AppObserver
+          def onNewModel(model)
+            CabinetBuilder.ensure_highlight_overlay(model)
+          end
+
+          def onOpenModel(model)
+            CabinetBuilder.ensure_highlight_overlay(model)
+          end
+        end
+
+        Sketchup.add_observer(EditableCabinetAppObserver.new) if Sketchup.respond_to?(:add_observer)
+        ensure_highlight_overlay
+        @overlay_app_observer_added = true
       end
     end
   end
